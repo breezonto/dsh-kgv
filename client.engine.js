@@ -164,6 +164,27 @@ window.__ModuleLoader__.load({
       let renderSeq = 0
       let resizeObserver = null
 
+      // Track modifier keys from the DOM so multi-select works regardless of
+      // whether sigma forwards the original MouseEvent on clickNode.
+      const modifiers = { shift: false, ctrl: false, meta: false, alt: false }
+      function onModifierKey(event) {
+        modifiers.shift = event.shiftKey === true
+        modifiers.ctrl = event.ctrlKey === true
+        modifiers.meta = event.metaKey === true
+        modifiers.alt = event.altKey === true
+      }
+      function onModifierBlur() {
+        modifiers.shift = false
+        modifiers.ctrl = false
+        modifiers.meta = false
+        modifiers.alt = false
+      }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('keydown', onModifierKey)
+        window.addEventListener('keyup', onModifierKey)
+        window.addEventListener('blur', onModifierBlur)
+      }
+
       function ensureDeps() {
         if (typeof loadDeps !== 'function') return Promise.reject(new Error('dsh-kgv: engine has no dependency loader'))
         if (depsLoading === null) {
@@ -228,7 +249,8 @@ window.__ModuleLoader__.load({
 
       function isAdditiveModifier(event) {
         const dom = event && (event.original || event.event)
-        return !!dom && (dom.shiftKey === true || dom.ctrlKey === true || dom.metaKey === true)
+        if (dom && (dom.shiftKey === true || dom.ctrlKey === true || dom.metaKey === true)) return true
+        return modifiers.shift || modifiers.ctrl || modifiers.meta
       }
 
       /** Force the focused + selected nodes' labels to always render. */
@@ -383,6 +405,11 @@ window.__ModuleLoader__.load({
 
       function destroy() {
         disposed = true
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('keydown', onModifierKey)
+          window.removeEventListener('keyup', onModifierKey)
+          window.removeEventListener('blur', onModifierBlur)
+        }
         if (resizeObserver !== null) { try { resizeObserver.disconnect() } catch (error) { /* noop */ } resizeObserver = null }
         if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
         graph = null

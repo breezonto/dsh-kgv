@@ -205,6 +205,7 @@ window.__ModuleLoader__.load({
       relationshipsLabel: 'Relationships',
       clearSelection: 'Clear selection',
       selectionHint: 'Shift/Ctrl+click to select nodes · click empty space to clear',
+      selectedCount: (n) => `${n} selected`,
       propsLabel: 'Properties',
       typeLabel: 'Type',
       sourceLabel: 'RDF source URL',
@@ -529,7 +530,7 @@ window.__ModuleLoader__.load({
           : null,
         snapshot.status === 'ready' && meta !== null && meta.counts
           ? h('div', { className: 'dsw-kgv-badge' },
-              `${en.nodesEdges(meta.counts.nodes, meta.counts.edges)}${en.showing(meta.counts.nodes, meta.counts.totalNodes)}`)
+              `${en.nodesEdges(meta.counts.nodes, meta.counts.edges)}${en.showing(meta.counts.nodes, meta.counts.totalNodes)}${selection.length > 0 ? ` · ${en.selectedCount(selection.length)}` : ''}`)
           : null,
         snapshot.status === 'ready' && meta !== null && meta.counts && meta.counts.nodes > 0
           ? h('div', { className: 'dsw-kgv-legend' },
