@@ -78,17 +78,21 @@ window.__ModuleLoader__.load({
 
     function edgeAttrs(edge, c) {
       if (edge.kind === 'aggregate') {
-        // No label: multiple predicates between a class pair otherwise stack
-        // into an unreadable clump of overlapping text.
-        return { label: '', color: c.aggregate, size: clamp(1.5 + (edge.count || 0) * 0.4, 2.5, 6), type: 'line' }
+        return { label: '', kind: 'aggregate', color: c.aggregate, size: clamp(1.5 + (edge.count || 0) * 0.4, 2.5, 6), type: 'line' }
       }
       if (edge.kind === 'hierarchy') {
-        return { label: '', color: c.hierarchy, size: 1.4, type: 'line' }
+        return { label: '', kind: 'hierarchy', color: c.hierarchy, size: 1.4, type: 'line' }
       }
       if (edge.kind === 'type') {
-        return { label: '', color: c.typeEdge, size: 0.9, type: 'line' }
+        return { label: '', kind: 'type', color: c.typeEdge, size: 0.9, type: 'line' }
       }
-      return { label: edge.label, color: c.edge, size: 1.6, type: 'arrow' }
+      // Direct edges carry no label by default (labels are shown only in
+      // multi-select mode via the edgeReducer). The predicate + count are
+      // retained so the reducer can reconstruct "pred" or "×N" on demand.
+      return {
+        label: '', kind: 'direct', color: c.edge, size: 1.6, type: 'arrow',
+        relationLabel: edge.label, count: edge.count ?? 1, predicate: edge.predicate,
+      }
     }
 
     /** Build a graphology `MultiDirectedGraph` from a semantic render view. */
@@ -154,6 +158,8 @@ window.__ModuleLoader__.load({
       let depsLoading = null
       let hovered = null
       let pinned = null
+      let selection = new Set()
+      let forcedNodes = new Set()
       let disposed = false
       let renderSeq = 0
       let resizeObserver = null
@@ -220,15 +226,54 @@ window.__ModuleLoader__.load({
         return hovered !== null ? hovered : pinned
       }
 
+      function isAdditiveModifier(event) {
+        const dom = event && (event.original || event.event)
+        return !!dom && (dom.shiftKey === true || dom.ctrlKey === true || dom.metaKey === true)
+      }
+
+      /** Force the focused + selected nodes' labels to always render. */
+      function applyForcedLabels() {
+        if (graph === null) return
+        const want = new Set()
+        const focused = focusNode()
+        if (focused !== null) want.add(focused)
+        for (const id of selection) want.add(id)
+        for (const id of forcedNodes) {
+          if (!want.has(id)) { try { graph.setNodeAttribute(id, 'forceLabel', false) } catch (error) { /* noop */ } }
+        }
+        for (const id of want) {
+          if (!forcedNodes.has(id)) { try { graph.setNodeAttribute(id, 'forceLabel', true) } catch (error) { /* noop */ } }
+        }
+        forcedNodes = want
+      }
+
       function applyHighlight() {
         if (sigma === null || graph === null) return
         try {
+          const c = palette()
           const focused = focusNode()
-          if (focused === null) {
-            sigma.setSetting('nodeReducer', null)
-            sigma.setSetting('edgeReducer', null)
-          } else {
-            const c = palette()
+          if (selection.size > 0) {
+            // Multi-select mode: emphasize selected nodes and label the
+            // relationships between selected pairs (count when parallel).
+            sigma.setSetting('nodeReducer', (node, data) => {
+              if (selection.has(node)) return { ...data, zIndex: 30, size: Math.max(7, (data.size || 6) * 1.2) }
+              return { ...data, color: c.muted, size: Math.max(2, (data.size || 6) * 0.5) }
+            })
+            sigma.setSetting('edgeReducer', (edge, data) => {
+              const ext = graph.extremities(edge)
+              if (data.kind === 'direct' && selection.has(ext[0]) && selection.has(ext[1])) {
+                const count = data.count ?? 1
+                return {
+                  ...data,
+                  color: c.aggregate,
+                  size: Math.max(2, (data.size || 1.5) * 1.5),
+                  label: count > 1 ? `×${count}` : (data.relationLabel ?? ''),
+                }
+              }
+              return { ...data, color: c.muted, size: 0.5, label: '' }
+            })
+          } else if (focused !== null) {
+            // Single focus (hover/pin): neighbourhood highlight, no edge labels.
             sigma.setSetting('nodeReducer', (node, data) => {
               if (node === focused) return { ...data, zIndex: 20, size: Math.min(30, (data.size || 6) * 1.3) }
               if (graph.hasEdge(focused, node) || graph.hasEdge(node, focused)) return { ...data, zIndex: 10, size: Math.max(5, (data.size || 6) * 1.1) }
@@ -237,13 +282,24 @@ window.__ModuleLoader__.load({
             sigma.setSetting('edgeReducer', (edge, data) => {
               const ext = graph.extremities(edge)
               if (ext[0] === focused || ext[1] === focused) return { ...data, size: Math.max(1.5, (data.size || 1.5) * 1.5) }
-              return { ...data, color: c.muted, size: 0.5, label: '' }
+              return { ...data, color: c.muted, size: 0.5 }
             })
+          } else {
+            // Default: node labels only — relationship labels stay hidden
+            // (edgeAttrs already sets `label: ''` for every edge).
+            sigma.setSetting('nodeReducer', null)
+            sigma.setSetting('edgeReducer', null)
           }
+          applyForcedLabels()
           sigma.refresh()
         } catch (error) {
           console.warn('dsh-kgv: highlight failed', error)
         }
+      }
+
+      function setSelection(ids) {
+        selection = new Set(Array.isArray(ids) ? ids : [])
+        applyHighlight()
       }
 
       function settings() {
@@ -263,6 +319,14 @@ window.__ModuleLoader__.load({
           minEdgeThickness: 1.2,
           minCameraRatio: 0.2,
           maxCameraRatio: 6,
+          // Crisp (unfeathered) node/edge borders for a sharper look against
+          // the dark background.
+          antiAliasingFeather: 0,
+          // Reduce overlapping label clutter: a coarser label grid cell means
+          // sigma keeps at most one label per 150px screen cell at the current
+          // zoom (focused/selected-node labels are still forced via `forceLabel`).
+          labelGridCellSize: 150,
+          labelRenderedSizeThreshold: 6,
           enableEdgeEvents: false,
         }
       }
@@ -270,10 +334,15 @@ window.__ModuleLoader__.load({
       function bindEvents() {
         sigma.on('enterNode', ({ node }) => { hovered = node; applyHighlight(); if (handlers.onNodeHover) handlers.onNodeHover(node) })
         sigma.on('leaveNode', () => { hovered = null; applyHighlight() })
-        sigma.on('clickNode', ({ node }) => {
+        sigma.on('clickNode', (event) => {
+          const node = event.node
+          if (isAdditiveModifier(event)) {
+            if (handlers.onNodeClick) handlers.onNodeClick(node, { additive: true })
+            return
+          }
           pinned = pinned === node ? null : node
           applyHighlight()
-          if (handlers.onNodeClick) handlers.onNodeClick(pinned)
+          if (handlers.onNodeClick) handlers.onNodeClick(pinned, { additive: false })
         })
         sigma.on('clickStage', () => { pinned = null; applyHighlight(); if (handlers.onStageClick) handlers.onStageClick() })
       }
@@ -305,6 +374,7 @@ window.__ModuleLoader__.load({
         if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
         graph = buildGraphology(view, deps, palette())
         layoutGraph(graph, deps)
+        forcedNodes = new Set()
         sigma = new deps.Sigma(graph, container, settings())
         bindEvents()
         observeResize()
@@ -318,9 +388,11 @@ window.__ModuleLoader__.load({
         graph = null
         hovered = null
         pinned = null
+        selection = new Set()
+        forcedNodes = new Set()
       }
 
-      return { render, fit, destroy }
+      return { render, fit, destroy, setSelection }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }

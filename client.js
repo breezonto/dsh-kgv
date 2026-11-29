@@ -49,6 +49,9 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     // Chunk + domain loaders (memoized)
     // ---------------------------------------------------------------------
+    // NOTE: package-local chunks are cache-busted by the *entry* rev (this
+    // file). When you change any `client.*.js` chunk, also touch this file so
+    // the entry rev bumps and the browser refetches the changed chunk.
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -199,6 +202,9 @@ window.__ModuleLoader__.load({
       back: 'Back',
       overview: 'Overview',
       selectedHint: 'Click a node to focus it · click empty space to clear',
+      relationshipsLabel: 'Relationships',
+      clearSelection: 'Clear selection',
+      selectionHint: 'Shift/Ctrl+click to select nodes · click empty space to clear',
       propsLabel: 'Properties',
       typeLabel: 'Type',
       sourceLabel: 'RDF source URL',
@@ -285,6 +291,18 @@ window.__ModuleLoader__.load({
       .dsw-kgv-selected-kind { color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
       .dsw-kgv-selected-prop { color: var(--dsw-alias-label-secondary); margin-bottom: 2px; word-break: break-word; }
       .dsw-kgv-selected-hint { color: var(--dsw-alias-label-secondary); margin-top: 6px; opacity: 0.75; }
+      .dsw-kgv-relations { position: absolute; top: 44px; left: 10px; max-width: 300px; max-height: 62%;
+        overflow-y: auto; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--dsw-alias-label-primary);
+        z-index: 2; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
+      .dsw-kgv-relations-title { font-weight: 600; margin-bottom: 6px; }
+      .dsw-kgv-relations-pair { margin-bottom: 8px; }
+      .dsw-kgv-relations-head { font-weight: 600; margin-bottom: 2px; word-break: break-word; }
+      .dsw-kgv-relations-line { color: var(--dsw-alias-label-secondary); padding-left: 8px; word-break: break-word; line-height: 18px; }
+      .dsw-kgv-relations-clear { appearance: none; border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px;
+        line-height: 20px; padding: 1px 8px; border-radius: 6px; cursor: pointer; margin-top: 6px; }
+      .dsw-kgv-relations-clear:hover { background: var(--dsw-alias-bg-layer-1); }
       .dsw-kgv-field { margin-bottom: 12px; }
       .dsw-kgv-label { display: block; font-size: 12px; color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
       .dsw-kgv-input, .dsw-kgv-select, .dsw-kgv-textarea { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
@@ -332,6 +350,9 @@ window.__ModuleLoader__.load({
       const [engineReady, setEngineReady] = React.useState(false)
       const [viewMeta, setViewMeta] = React.useState(null)
       const [selected, setSelected] = React.useState(null)
+      const [selection, setSelection] = React.useState([])
+      const selectionRef = React.useRef([])
+      selectionRef.current = selection
 
       const data = record ?? {}
 
@@ -341,7 +362,7 @@ window.__ModuleLoader__.load({
         loadEngineApi().then((engineApi) => {
           if (cancelled || hostRef.current === null) return
           const engine = engineApi.createSigmaEngine(hostRef.current, {
-            onNodeClick: (id) => clickRef.current(id),
+            onNodeClick: (id, opts) => clickRef.current(id, opts),
             onStageClick: () => stageRef.current(),
           }, { loadDeps: loadEngineDeps })
           engineRef.current = engine
@@ -365,6 +386,7 @@ window.__ModuleLoader__.load({
           store.load(source)
             .then(() => {
               if (cancelled) return
+              setSelection([])
               // First auto-load (no persisted source): persist the summary so
               // Extract corpora and the host transform work immediately.
               if (!hasSource(data)) {
@@ -389,12 +411,19 @@ window.__ModuleLoader__.load({
         setViewMeta(view.meta)
         setSelected((current) => (current !== null && view.nodes.some((n) => n.id === current) ? current : null))
         await engine.render(view)
+        engine.setSelection(selectionRef.current)
       }
 
       React.useEffect(() => {
         if (!engineReady) return
         void renderRef.current().catch((error) => console.error('dsh-kgv: render failed', error))
       }, [snapshot.kg, snapshot.viewState, snapshot.ontology, engineReady])
+
+      // Sync the multi-selection to the engine (highlight + relationship labels).
+      React.useEffect(() => {
+        const engine = engineRef.current
+        if (engine !== null) engine.setSelection(selection)
+      }, [selection])
 
       // Re-render on theme flip so concrete colors match the active background.
       React.useEffect(() => {
@@ -414,11 +443,17 @@ window.__ModuleLoader__.load({
       }, [viewMeta])
 
       const clickRef = React.useRef(null)
-      clickRef.current = (id) => {
+      clickRef.current = (id, opts = {}) => {
         if (id === null || id === undefined) { setSelected(null); return }
+        if (opts.additive) {
+          // Shift/Ctrl+click: toggle the node in the multi-selection.
+          setSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+          return
+        }
+        setSelection([])
         const domain = domainRef.current
         const snap = store.getSnapshot()
-        if (domain === null || snap.kg === null || snap.ontology === null) return
+        if (domain === null || snap.kg === null || snap.ontology === null) { setSelected(id); return }
         const node = nodeById.get(id)
         if (node !== undefined) {
           const next = domain.semantic.advanceFocus(snap.kg, snap.ontology, snap.viewState, node)
@@ -428,9 +463,10 @@ window.__ModuleLoader__.load({
       }
 
       const stageRef = React.useRef(null)
-      stageRef.current = () => setSelected(null)
+      stageRef.current = () => { setSelected(null); setSelection([]) }
 
       const goUp = () => {
+        setSelection([])
         const domain = domainRef.current
         const snap = store.getSnapshot()
         if (domain !== null && snap.kg !== null && snap.ontology !== null) {
@@ -439,6 +475,7 @@ window.__ModuleLoader__.load({
       }
 
       const goTo = (crumb) => {
+        setSelection([])
         store.setViewState((vs) => ({
           ...vs,
           level: crumb.level,
@@ -454,6 +491,9 @@ window.__ModuleLoader__.load({
       const crumbs = meta?.breadcrumb ?? [{ id: null, label: en.overview, level: 'overview' }]
       const selectedNode = selected !== null ? (nodeById.get(selected) ?? null) : null
       const selectedKgNode = selected !== null && kg !== null ? kg.nodes.find((n) => n.id === selected) : null
+      const relationships = selection.length >= 2 && domainRef.current !== null && kg !== null && ontology !== null
+        ? domainRef.current.semantic.relationshipsBetween(kg, ontology, selection)
+        : null
 
       const palette = {
         class: 'var(--dsw-alias-state-success-primary)',
@@ -498,22 +538,32 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.blank } }), en.legendBlank),
               h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.ghost } }), en.legendGhost))
           : null,
-        selectedNode !== null
-          ? h('div', { className: 'dsw-kgv-selected' },
-              h('div', { className: 'dsw-kgv-selected-title' }, selectedNode.label || selectedNode.id),
-              h('div', { className: 'dsw-kgv-selected-kind' }, kindText(selectedNode.kind)),
-              ontology !== null && selectedKgNode !== null && ontology.classOf.has(selectedKgNode.id)
-                ? h('div', { className: 'dsw-kgv-selected-kind' }, `${en.typeLabel}: ${ontologyLabel(ontology, ontology.classOf.get(selectedKgNode.id))}`)
-                : null,
-              selectedKgNode !== null && (selectedKgNode.props ?? []).length > 0
-                ? h('div', { className: 'dsw-kgv-selected-kind' }, en.propsLabel)
-                : null,
-              selectedKgNode !== null
-                ? (selectedKgNode.props ?? []).slice(0, 6).map((prop, i) =>
-                    h('div', { className: 'dsw-kgv-selected-prop', key: i }, `${prop.label}: ${prop.value}`))
-                : null,
-              h('div', { className: 'dsw-kgv-selected-hint' }, en.selectedHint))
-          : null,
+        selection.length >= 2 && relationships !== null
+          ? h('div', { className: 'dsw-kgv-relations' },
+              h('div', { className: 'dsw-kgv-relations-title' }, `${en.relationshipsLabel} (${relationships.total})`),
+              relationships.pairs.map((pair) =>
+                h('div', { className: 'dsw-kgv-relations-pair', key: `${pair.a}\u0000${pair.b}` },
+                  h('div', { className: 'dsw-kgv-relations-head' }, `${ontologyLabel(ontology, pair.a)} ↔ ${ontologyLabel(ontology, pair.b)}`),
+                  pair.relations.map((rel, i) =>
+                    h('div', { className: 'dsw-kgv-relations-line', key: i }, rel.label)))),
+              h('button', { type: 'button', className: 'dsw-kgv-relations-clear', onClick: () => setSelection([]) }, en.clearSelection),
+              h('div', { className: 'dsw-kgv-selected-hint' }, en.selectionHint))
+          : selectedNode !== null
+            ? h('div', { className: 'dsw-kgv-selected' },
+                h('div', { className: 'dsw-kgv-selected-title' }, selectedNode.label || selectedNode.id),
+                h('div', { className: 'dsw-kgv-selected-kind' }, kindText(selectedNode.kind)),
+                ontology !== null && selectedKgNode !== null && ontology.classOf.has(selectedKgNode.id)
+                  ? h('div', { className: 'dsw-kgv-selected-kind' }, `${en.typeLabel}: ${ontologyLabel(ontology, ontology.classOf.get(selectedKgNode.id))}`)
+                  : null,
+                selectedKgNode !== null && (selectedKgNode.props ?? []).length > 0
+                  ? h('div', { className: 'dsw-kgv-selected-kind' }, en.propsLabel)
+                  : null,
+                selectedKgNode !== null
+                  ? (selectedKgNode.props ?? []).slice(0, 6).map((prop, i) =>
+                      h('div', { className: 'dsw-kgv-selected-prop', key: i }, `${prop.label}: ${prop.value}`))
+                  : null,
+                h('div', { className: 'dsw-kgv-selected-hint' }, en.selectedHint))
+            : null,
       )
     }
 

@@ -89,8 +89,10 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 - `advanceFocus` / `goUp` — click-to-drill navigation (class → entity, ghost →
   expand, back up one level).
 - `applyFilter` — class / relation / label filtering.
-- `finalizeView` — degree-ranked render cap (`maxNodes`, default 400) that
-  always keeps the focus node and reports `meta.truncated`.
+- `finalizeView` — merges parallel `direct` edges between the same node pair
+  into one edge (label `pred ×N`), then applies a degree-ranked render cap
+  (`maxNodes`, default 400) that always keeps the focus node and reports
+  `meta.truncated`.
 
 ### `client.engine.js` — rendering
 
@@ -111,6 +113,16 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   `#8b9bb4` type, near-white labels) because the user's background is deep dark
   gray. Aggregate/hierarchy/type edges render **no label** (parallel predicates
   otherwise stack into an unreadable clump); only `direct` edges carry a label.
+- **Label de-cluttering** — sigma's label grid is set to `labelGridCellSize:
+  150`, so overlapping labels at the current zoom are reduced to at most one
+  per 150px screen cell; the focused node's label is always kept visible via
+  the `forceLabel` node attribute.
+- **Multi-selection** — `setSelection(ids)` switches the engine into a
+  selection render: selected nodes are emphasized and the direct edges between
+  selected pairs are labeled (`pred` or `×N`), everything else is dimmed. With
+  no selection, edge labels are hidden (only node labels render).
+- **Sharp rendering** — `antiAliasingFeather: 0` removes the WebGL feather so
+  node/edge borders are crisp.
 - Theme colors for node *fills* are resolved to concrete values (`readToken`)
   because sigma's renderers cannot read CSS custom properties.
 

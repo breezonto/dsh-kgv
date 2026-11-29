@@ -40,7 +40,12 @@
    `enabled: true`. (`application: applied` is the authoritative signal. To
    force the client bundle re-read when only `client.js`/chunks changed, toggle
    `enabled: false` then `true`.)
-3. Hard-refresh the page, open **Plaza** → **Knowledge Graph**, and watch the
+3. **Important:** package-local chunks are cache-busted by the *entry* rev
+   (`client.js`), not their own mtime. If you only change a `client.*.js`
+   chunk, also touch `client.js` (e.g. edit a comment) so the entry rev bumps
+   and the browser refetches the changed chunk — otherwise it keeps serving the
+   old cached chunk and the change appears to "do nothing".
+4. Hard-refresh the page, open **Plaza** → **Knowledge Graph**, and watch the
    browser console (`F12 → Console`) for `dsh-kgv:` log/error lines.
 
 ## Testing
@@ -74,12 +79,15 @@ package `files` and are not required by the Host half).
 4. Set **Display → Max hops** in the editor to expand more/fewer relationship
    hops; click a ghost neighbour to expand one more hop; use the breadcrumb /
    back button to navigate up.
-5. In the editor: **Load example ontology** shows `Person`/`Student`/`Professor`
+5. **Shift/Ctrl+click** nodes to multi-select and inspect their relationships
+   (labels appear on edges between selected pairs; a top-left card lists each
+   pair's full relationship details). Click empty space to clear the selection.
+6. In the editor: **Load example ontology** shows `Person`/`Student`/`Professor`
    hierarchy; the class tree focuses classes; filters narrow the canvas.
-6. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
-7. **Extract corpora** shows the LLM-readable summary (now includes the
+7. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
+8. **Extract corpora** shows the LLM-readable summary (now includes the
    ontology).
-8. Leave Plaza and re-enter — the source and summary reload from storage.
+9. Leave Plaza and re-enter — the source and summary reload from storage.
 
 ## Adding another graph engine
 

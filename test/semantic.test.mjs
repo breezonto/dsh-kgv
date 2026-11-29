@@ -97,6 +97,46 @@ test('entity view honors maxHops for multi-hop expansion', () => {
   assert.equal(view.nodes.find((n) => n.id === `${ex}carol`).kind, 'ghost')
 })
 
+test('parallel direct edges between a pair are merged into one label', () => {
+  const { ex: e } = NS
+  const quads = [
+    quad(named(`${e}a`), named(`${e}p1`), named(`${e}b`)),
+    quad(named(`${e}a`), named(`${e}p2`), named(`${e}b`)),
+  ]
+  const g = rdf.buildKnowledgeGraph(quads)
+  const o = ontologyMod.buildOntology(g)
+  const view = semantic.selectView(g, o, { ...OVERVIEW, level: 'entity', focusId: `${e}a`, maxHops: 1 })
+
+  const direct = view.edges.filter((edge) => edge.kind === 'direct')
+  assert.equal(direct.length, 1)
+  assert.equal(direct[0].count, 2)
+})
+
+test('relationshipsBetween lists relationships grouped by node pair', () => {
+  const rels = semantic.relationshipsBetween(kg, ontology, [`${ex}alice`, `${ex}bob`, `${ex}cs101`])
+  assert.equal(rels.total, 2) // alice↔bob (knows) + bob↔cs101 (enrolledIn)
+  const pair = rels.pairs.find((p) => (p.a === `${ex}bob` && p.b === `${ex}cs101`) || (p.a === `${ex}cs101` && p.b === `${ex}bob`))
+  assert.ok(pair)
+  assert.equal(pair.count, 1)
+  assert.equal(pair.relations[0].label, 'uni:enrolledIn')
+})
+
+test('relationshipsBetween counts parallel predicates and excludes rdf:type', () => {
+  const { ex: e, rdf: rdfNs } = NS
+  const quads = [
+    quad(named(`${e}a`), named(`${rdfNs}type`), named(`${e}Class`)),
+    quad(named(`${e}a`), named(`${e}p1`), named(`${e}b`)),
+    quad(named(`${e}a`), named(`${e}p2`), named(`${e}b`)),
+  ]
+  const g = rdf.buildKnowledgeGraph(quads)
+  const o = ontologyMod.buildOntology(g)
+  const rels = semantic.relationshipsBetween(g, o, [`${e}a`, `${e}b`])
+  assert.equal(rels.total, 2)
+  assert.equal(rels.pairs.length, 1)
+  assert.equal(rels.pairs[0].count, 2)
+  assert.deepEqual(rels.pairs[0].relations.map((r) => r.label).sort(), ['uni:p1', 'uni:p2'])
+})
+
 test('advanceFocus navigates class → entity → expands ghost (bumps hops)', () => {
   const classNode = { id: `${ex}Student`, kind: 'class' }
   assert.deepEqual(semantic.advanceFocus(kg, ontology, OVERVIEW, classNode), {

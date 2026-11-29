@@ -17,8 +17,13 @@ User-reported issues after the `REQ-2` delivery:
 ## Acceptance criteria
 
 - **Edge-label de-clutter.** Aggregate / hierarchy / type edges render no label
-  (only `direct` edges carry a predicate label), so parallel predicates no
-  longer overlap. ✅
+  (only `direct` edges carry a predicate label), and parallel `direct` edges
+  between the same node pair are merged into a single edge (`pred ×N`), so
+  parallel predicates no longer overlap. ✅
+- **Node-label de-clutter (zoom-aware).** sigma's label grid is coarsened
+  (`labelGridCellSize: 150`), reducing overlapping node labels at the current
+  zoom to at most one per 150px cell; the focused node's label is always kept
+  via the `forceLabel` attribute. ✅
 - **Light-on-dark edges.** Edge colors are hard-coded light (`direct` `#b9c4d6`,
   `aggregate` `#7cc4ff`, `hierarchy` `#a5b4cc`, `type` `#8b9bb4`) and node/edge
   label text is near-white (`#e8edf5`), regardless of theme tokens. ✅

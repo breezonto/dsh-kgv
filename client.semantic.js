@@ -99,7 +99,32 @@ window.__ModuleLoader__.load({
       return edge(`type:${instance}\u0000${cls}`, instance, cls, 'type', { label: 'type', predicate: RDF_TYPE })
     }
 
+    /** Collapse parallel `direct` edges between the same node pair into one
+     * edge so overlapping lines do not stack into an unreadable clump (RDF
+     * multigraphs commonly have several predicates between one pair). The
+     * merged edge keeps the first predicate as `label` and records `count`.
+     * Non-direct edges (aggregate/hierarchy/type) pass through untouched. */
+    function mergeParallelEdges(edges) {
+      const pairIndex = new Map()
+      const out = []
+      for (const e of edges) {
+        if (e.kind !== 'direct') { out.push(e); continue }
+        const a = e.source <= e.target ? e.source : e.target
+        const b = e.source <= e.target ? e.target : e.source
+        const key = `${a}\u0000${b}`
+        const index = pairIndex.get(key)
+        if (index === undefined) {
+          pairIndex.set(key, out.length)
+          out.push({ ...e, count: 1 })
+        } else {
+          out[index].count += 1
+        }
+      }
+      return out
+    }
+
     function finalizeView(nodes, edges, level, focusId, kg, options) {
+      edges = mergeParallelEdges(edges)
       const maxNodes = Number.isFinite(options.maxNodes) && options.maxNodes > 0
         ? options.maxNodes
         : DEFAULT_MAX_NODES
@@ -401,6 +426,33 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * List the relationships (object-property triples) between a set of
+     * selected nodes, grouped by unordered node pair. Used by the multi-select
+     * relationship card. `rdf:type` schema edges are excluded.
+     * @returns { pairs: [{ a, b, count, relations: [{ predicate, label, source, target }] }], total }
+     */
+    function relationshipsBetween(kg, ontology, selectedIds) {
+      const selected = new Set((selectedIds ?? []).filter((id) => typeof id === 'string'))
+      const pairs = new Map()
+      for (const edge of kg.edges ?? []) {
+        if (edge.predicate === RDF_TYPE) continue
+        if (!selected.has(edge.source) || !selected.has(edge.target)) continue
+        const a = edge.source <= edge.target ? edge.source : edge.target
+        const b = edge.source <= edge.target ? edge.target : edge.source
+        const key = `${a}\u0000${b}`
+        let pair = pairs.get(key)
+        if (pair === undefined) {
+          pair = { a, b, relations: [] }
+          pairs.set(key, pair)
+        }
+        pair.relations.push({ predicate: edge.predicate, label: edge.label, source: edge.source, target: edge.target })
+      }
+      const list = [...pairs.values()].map((pair) => ({ ...pair, count: pair.relations.length }))
+      list.sort((x, y) => y.count - x.count || labelOf(ontology, x.a).localeCompare(labelOf(ontology, y.a)))
+      return { pairs: list, total: list.reduce((n, p) => n + p.count, 0) }
+    }
+
     return {
       DEFAULT_MAX_NODES,
       DEFAULT_HOPS,
@@ -415,6 +467,7 @@ window.__ModuleLoader__.load({
       goUp,
       breadcrumb: (kg, ontology, state) => selectView(kg, ontology, state).meta.breadcrumb,
       ontologySummary,
+      relationshipsBetween,
       labelOf,
     }
   },
