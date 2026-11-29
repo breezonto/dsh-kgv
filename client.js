@@ -123,7 +123,10 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------------
     function readToken(name, fallback) {
       try {
-        const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+        // DSH theme tokens are defined on `body` (and `body[data-ds-dark-theme]`),
+        // not on `<html>`, so read from `body` to get the active theme's value.
+        const root = document.body || document.documentElement
+        const value = window.getComputedStyle(root).getPropertyValue(name).trim()
         return value || fallback
       } catch (error) {
         return fallback
@@ -324,6 +327,54 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // sigma.js hard-codes a white pill behind the hovered node label. Instead,
+      // fill the pill with the node's own color (blue resource / orange blank)
+      // and keep the label name white, so the hovered label always stands out.
+      function drawNodeHover(context, node, settings) {
+        const labelSize = settings.labelSize ?? 14
+        const labelFont = settings.labelFont ?? 'Arial'
+        const labelWeight = settings.labelWeight ?? 'normal'
+        context.font = `${labelWeight} ${labelSize}px ${labelFont}`
+        context.fillStyle = typeof node.pillColor === 'string' && node.pillColor !== ''
+          ? node.pillColor
+          : (typeof node.color === 'string' ? node.color : '#247bbf')
+        context.shadowOffsetX = 0
+        context.shadowOffsetY = 0
+        context.shadowBlur = 8
+        context.shadowColor = '#000'
+
+        const pad = 2
+        if (typeof node.label === 'string') {
+          const textWidth = context.measureText(node.label).width
+          const pillWidth = Math.round(textWidth + 5)
+          const pillHeight = Math.round(labelSize + 2 * pad)
+          const radius = Math.max(node.size, labelSize / 2) + pad
+          const angle = Math.asin(pillHeight / 2 / radius)
+          const offset = Math.sqrt(Math.abs(Math.pow(radius, 2) - Math.pow(pillHeight / 2, 2)))
+          context.beginPath()
+          context.moveTo(node.x + offset, node.y + pillHeight / 2)
+          context.lineTo(node.x + radius + pillWidth, node.y + pillHeight / 2)
+          context.lineTo(node.x + radius + pillWidth, node.y - pillHeight / 2)
+          context.lineTo(node.x + offset, node.y - pillHeight / 2)
+          context.arc(node.x, node.y, radius, angle, -angle)
+          context.closePath()
+          context.fill()
+        } else {
+          context.beginPath()
+          context.arc(node.x, node.y, node.size + pad, 0, Math.PI * 2)
+          context.closePath()
+          context.fill()
+        }
+
+        context.shadowOffsetX = 0
+        context.shadowOffsetY = 0
+        context.shadowBlur = 0
+        if (node.label) {
+          context.fillStyle = '#ffffff'
+          context.fillText(node.label, node.x + node.size + 3, node.y + labelSize / 3)
+        }
+      }
+
       function seedCircular(g) {
         const order = g.order || 0
         const radius = Math.max(24, Math.sqrt(order) * 16)
@@ -369,7 +420,7 @@ window.__ModuleLoader__.load({
           const d = degree.get(node.id) || 0
           const size = clamp(7 + Math.sqrt(d) * 2, 7, 18)
           const color = node.kind === 'blank' ? c.blank : c.brand
-          g.addNode(node.id, { label: node.label, kind: node.kind, size, color })
+          g.addNode(node.id, { label: node.label, kind: node.kind, size, color, pillColor: color })
         }
         for (const edge of kg.edges) {
           if (!g.hasNode(edge.source) || !g.hasNode(edge.target)) continue
@@ -414,6 +465,7 @@ window.__ModuleLoader__.load({
         return {
           defaultNodeType: 'circle',
           defaultEdgeType: 'arrow',
+          defaultDrawNodeHover: drawNodeHover,
           renderLabels: true,
           renderEdgeLabels: true,
           labelColor: { color: c.label },
@@ -606,6 +658,19 @@ window.__ModuleLoader__.load({
           })
         return () => { cancelled = true }
       }, [url])
+
+      // Re-render the graph when the theme flips (dark/light) so node/edge/label
+      // colors always match the active background.
+      React.useEffect(() => {
+        if (typeof window.MutationObserver !== 'function' || !document.body) return
+        const observer = new window.MutationObserver(() => {
+          const engine = engineRef.current
+          const kg = kgRef.current
+          if (engine !== null && kg !== null) void engine.render(kg)
+        })
+        observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
+        return () => observer.disconnect()
+      }, [])
 
       const palette = {
         brand: readToken('--dsw-alias-brand-primary', '#247bbf'),
