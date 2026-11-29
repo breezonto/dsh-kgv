@@ -1,0 +1,25 @@
+{
+  "name": "@local/dsh-kgv",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Knowledge graph visualization and management for dsh-plaza. Loads RDF (Turtle, N3, N-Triples) from the web and renders it as an interactive node-edge graph with sigma.js behind a portable engine interface that can be swapped for other graph libraries.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "docs"],
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@local/dsh-plaza"]
+    }
+  }
+}

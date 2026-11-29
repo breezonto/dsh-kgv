@@ -1,0 +1,3 @@
+- insert:
+    - id: kgv
+      name: '@local/dsh-kgv'
