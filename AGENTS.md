@@ -5,10 +5,11 @@
 ## What this is
 
 **dsh-kgv** (`@local/dsh-kgv`) is a **dependent plugin of `dsh-plaza`**, exactly
-like `dsh-babylon`. It registers a **Knowledge Graph** data view into Plaza:
-the canvas renders an RDF graph with [sigma.js](https://www.sigmajs.org), and
-the editor loads RDF (Turtle / N3 / N-Triples) from a URL, shows a summary, and
-extracts the graph as LLM-readable corpora.
+like `dsh-babylon`. It registers a **Knowledge Graph** data view into Plaza.
+The browser half is ontology-driven and split into **package-local chunks**
+(`client.*.js`) loaded on demand; the canvas renders RDF with
+[sigma.js](https://www.sigmajs.org), and the editor loads RDF (Turtle / N3 /
+N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 
 ## Critical DSH constraints (do not re-learn these the hard way)
 
@@ -17,51 +18,68 @@ extracts the graph as LLM-readable corpora.
    Client: `inject: ['plazaClient']` +
    `ctx.plazaClient.register({ id, label, canvas, editor })`. Both ids are
    `'kgv'`.
-2. **Static bundle client half** — only `require('react')`; everything else is
+2. **Chunks, not one file.** The client half is split into package-local
+   chunks loaded via `require.async('./client.<name>.js')`. Each chunk is a
+   `window.__ModuleLoader__.load({ id, chunk: 'client.<name>.js', factory })`
+   script and must sit next to `client.js`. Pure chunks never call `require` or
+   dynamic `import()` — inject heavy loaders from `client.js`.
+3. **Static bundle client half** — only `require('react')`; everything else is
    `React.createElement` + theme tokens (`var(--dsw-alias-*)`). sigma.js,
    graphology, forceatlas2, and N3.js are loaded via dynamic `import()` of
-   pinned CDN URLs, never `require`.
-3. **Cross-origin fetches need CORS.** jsDelivr and `raw.githubusercontent.com`
-   both send `access-control-allow-origin: *`.
-4. **sigma.js v3 needs `graphology`** and node `x`/`y`/`size`/`color`
-   attributes. The adapter builds a `MultiDirectedGraph` (RDF is a multigraph),
-   seeds a circular layout, then refines with
-   `graphology-layout-forceatlas2` (falls back to circular on failure).
+   pinned CDN URLs in `client.js`, never `require`.
+4. **sigma@3.0.0 bundles only the `circle` node program and the `arrow`/`line`
+   edge programs.** Do not set `diamond`/`square`/`dashed`/`dotted`/etc. —
+   those programs are absent and will break rendering.
 5. **sigma.js colors are concrete** — its WebGL/canvas renderers cannot use CSS
-   custom properties, so `readToken()` resolves theme tokens to concrete values
-   at render time.
-6. **Cleanup is mandatory** — `engine.destroy()` (which calls `sigma.kill()`) in
-   the canvas effect cleanup, and the `plaza.register` disposer in
-   `ctx.effect`.
-7. **N3.js format keys are matched by their last word** — pass `'text/n3'`
+   custom properties, so `readToken()` resolves theme tokens at render time.
+6. **Cross-origin fetches need CORS.** jsDelivr and `raw.githubusercontent.com`
+   both send `access-control-allow-origin: *`.
+7. **Cleanup is mandatory** — `engine.destroy()` (which calls `sigma.kill()`) in
+   the canvas effect cleanup, and the `plaza.register` disposer in `ctx.effect`.
+8. **N3.js format keys are matched by their last word** — pass `'text/n3'`
    (Turtle + N3) or `'application/n-triples'`; `detectFormat` auto-selects.
+9. **RDF is a multigraph** — the adapter builds a `MultiDirectedGraph`;
+   parallel predicates between the same nodes are legal.
 
 ## Where things live
 
 | File | Purpose |
 |---|---|
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora). |
-| `client.js` | Browser half: `KnowledgeGraphCanvas` + `KnowledgeGraphEditor`, plus the `KnowledgeGraphEngine`/`RdfParser` seams. |
+| `client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
+| `client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
+| `client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
+| `client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
 | `cordis.patch.yml` | Loader patch that inserts the `kgv` row. |
-| `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` with `@local/dsh-plaza` in inject). |
+| `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` + chunk files + `engines.dsh`). |
 | `locale/*.json` | Display metadata (`meta.title` / `meta.description`). |
-| `icon.svg` | Panel icon (a node-edge graph). |
-| `docs/ARCHITECTURE.md` | Components, data flow, portability seams. |
-| `docs/DEVELOPMENT.md` | Setup, debug loop, adding another engine/parser. |
-| `docs/requirements/REQ-0.md` | Baseline requirements; `REQ-N.md` files are the change log. |
+| `icon.svg` | Panel icon. |
+| `test/` | Node test harness + unit/functional tests (test-only devDeps). |
+| `docs/` | `ARCHITECTURE.md`, `DEVELOPMENT.md`, `requirements/REQ-*.md`. |
 
 ## Extension cheatsheet
 
-- **Change the demo data:** edit `DEFAULT_RDF_URL` in `client.js`.
-- **Add a graph engine:** implement the `KnowledgeGraphEngine` shape
-  (`render`/`fit`/`destroy`), register it in `KG_ENGINE_REGISTRY`, and select
-  it in `KnowledgeGraphCanvas` (it currently calls
-  `KG_ENGINE_REGISTRY.sigma(...)`).
-- **Add an RDF parser:** implement `parse(text, options) → KnowledgeGraph`,
-  register it in `RDF_PARSER_REGISTRY`, and route `fetchRdf` to it.
-- **Change the layout:** edit `layout()` / `seedCircular()` in the sigma
-  adapter.
-- **After any `client.js`/`package.json` change:** `plugin_manager` `set_plugin`
-  with `target: 'include:kgv'`, `enabled: true` to recompose; then refresh and
-  open **Plaza** → **Knowledge Graph**. Watch the browser console for
-  `dsh-kgv:` log/error lines.
+- **Change the demo data:** edit `DEFAULT_RDF_URL` / `EXAMPLE_ONTOLOGY_TTL` in
+  `client.rdf.js`.
+- **Add a graph engine:** implement `render/fit/destroy` in `client.engine.js`,
+  register it in `KG_ENGINE_REGISTRY`, and select it in the canvas.
+- **Add an RDF parser:** implement `parse(text, { format, baseIRI })`, register
+  it in `createRdfParsers`, and route the store's `load`.
+- **Add a semantic level:** add a `state.level` branch in
+  `client.semantic.js` `selectView`.
+- **After any change:** `plugin_manager` `set_plugin` with
+  `target: 'include:kgv'`, `enabled: true` to recompose (toggle `false` then
+  `true` to force a client-bundle re-read), then hard-refresh and open
+  **Plaza** → **Knowledge Graph**. Watch the browser console for `dsh-kgv:`
+  log/error lines.
+
+## Testing
+
+```sh
+cd test && npm install && node --test
+```
+
+`test/harness/load-chunk.mjs` materializes a chunk's factory in Node; the pure
+layers are unit-tested without a browser, and `test/integration.test.mjs` runs
+the full pipeline over the real `timbl-card.n3`.

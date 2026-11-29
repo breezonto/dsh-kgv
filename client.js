@@ -1,74 +1,205 @@
 /**
- * dsh-kgv — browser half.
+ * dsh-kgv — browser half (entry module).
  *
- * Adds a "Knowledge Graph" data view to Plaza (dsh-plaza), exactly the way
+ * Adds a "Knowledge Graph" data view to Plaza (dsh-plaza), the same way
  * dsh-babylon does: `plazaClient.register({ id, label, canvas, editor })`.
  *
- * The implementation is deliberately layered so the knowledge-graph
- * visualization and RDF parsing can be swapped without touching the React
- * view or the Plaza registration:
+ * This entry is thin orchestration + presentation. The domain logic is split
+ * into package-local chunks loaded on demand through `require.async`:
  *
- *   ┌──────────────────────── KnowledgeGraphCanvas (React) ────────────────────────┐
- *   │  talks only to the `KnowledgeGraphEngine` interface + the `KnowledgeGraph`   │
- *   │  data model. It never references sigma.js.                                   │
- *   └───────────────────────────────┬──────────────────────────────────────────────┘
- *                                    │
- *                    KnowledgeGraphEngine (portable seam)
- *                    · mount(container, handlers)
- *                    · render(graph)   · fit()   · destroy()
- *                                    │
- *     ┌──────────────────────────────┴──────────────────────────────┐
- *     │ createSigmaEngine (sigma.js adapter, registered in           │
- *     │ KG_ENGINE_REGISTRY)  …future: createCytoscapeEngine,        │
- *     │                       createVisEngine, createD3Engine        │
- *     └─────────────────────────────────────────────────────────────┘
+ *   client.rdf.js      — RDF parsing + raw KnowledgeGraph build (layer 1)
+ *   client.ontology.js — ontology extraction / classification / hierarchy (layer 2)
+ *   client.semantic.js — summarization + semantic LOD view selection (layer 3)
+ *   client.engine.js   — sigma.js renderer behind the engine seam (layer 4)
  *
- *   ┌──────────────────────── KnowledgeGraphEditor (React) ─────────────────────────┐
- *   │  fetches RDF from a URL and parses it through the `RdfParser` interface.      │
- *   └───────────────────────────────┬──────────────────────────────────────────────┘
- *                                    │
- *                    RdfParser (portable seam)
- *                    · parse(text, { format, baseIRI }) → KnowledgeGraph
- *                                    │
- *     ┌──────────────────────────────┴──────────────────────────────┐
- *     │ createN3RdfParser (N3.js adapter)  …future: rdfxml parser,  │
- *     │                       server-side parser, JSON-LD parser    │
- *     └─────────────────────────────────────────────────────────────┘
- *
- *   KnowledgeGraph (engine- and parser-agnostic data model)
- *     { nodes: [{ id, label, kind: 'resource'|'blank', props }],
- *       edges: [{ id, source, target, label }], stats, entities, relations }
+ * A per-tab store holds `{ status, kg, ontology, viewState }` and a shared
+ * domain cache dedupes fetches/parses across tabs. The React views talk only
+ * to the store + the domain/engine seams — never to sigma.js or N3.js directly.
  */
+
 window.__ModuleLoader__.load({
   id: '@local/dsh-kgv',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    // ---------------------------------------------------------------------------
-    // Constants
-    // ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------
+    // CDN dependencies (browser-only; injected into the pure chunks)
+    // ---------------------------------------------------------------------
     const SIGMA_URL = 'https://cdn.jsdelivr.net/npm/sigma@3.0.0/+esm'
     const GRAPHOLOGY_URL = 'https://cdn.jsdelivr.net/npm/graphology@0.25.4/+esm'
     const FORCE_ATLAS2_URL = 'https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/+esm'
-    const N3_URL = 'https://cdn.jsdelivr.net/npm/n3@2.13.12/+esm'
-    // Tim Berners-Lee's FOAF card — a small, real, CORS-enabled RDF document.
+    // Mirrors DEFAULT_RDF_URL in client.rdf.js (kept here so the editor can
+    // seed its URL field before the rdf chunk loads).
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
 
+    const MAX_RENDER_NODES = 500
+
+    function loadEngineDeps() {
+      return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL)])
+        .then(([sigmaMod, graphMod, fa2Mod]) => ({
+          Sigma: sigmaMod.default,
+          MultiDirectedGraph: graphMod.MultiDirectedGraph,
+          forceAtlas2: fa2Mod.default,
+        }))
+    }
+
+    // ---------------------------------------------------------------------
+    // Chunk + domain loaders (memoized)
+    // ---------------------------------------------------------------------
+    const chunkCache = new Map()
+    function loadChunk(name) {
+      if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
+      return chunkCache.get(name)
+    }
+
+    let domainPromise = null
+    function loadDomain() {
+      if (domainPromise === null) {
+        domainPromise = (async () => {
+          const rdf = await loadChunk('rdf')
+          const ontology = await loadChunk('ontology')
+          const semantic = await loadChunk('semantic')
+          const parser = rdf.createRdfParsers(() => import(rdf.N3_URL)).n3
+          return { rdf, ontology, semantic, parser }
+        })().catch((error) => { domainPromise = null; throw error })
+      }
+      return domainPromise
+    }
+
+    let engineApiPromise = null
+    function loadEngineApi() {
+      if (engineApiPromise === null) engineApiPromise = loadChunk('engine')
+      return engineApiPromise
+    }
+
+    // ---------------------------------------------------------------------
+    // Small helpers
+    // ---------------------------------------------------------------------
+    function hashString(text) {
+      let hash = 5381
+      for (let i = 0; i < text.length; i += 1) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0
+      return String(hash >>> 0)
+    }
+
+    function sourceKey(source) {
+      if (source.kind === 'text') return `text\u0000${hashString(source.text)}\u0000${source.format ?? 'auto'}`
+      return `url\u0000${source.url}\u0000${source.format ?? 'auto'}`
+    }
+
+    function ontologyLabel(ontology, id) {
+      if (ontology.labels.has(id)) return ontology.labels.get(id)
+      const node = ontology.nodeById.get(id)
+      if (node !== undefined && typeof node.label === 'string' && node.label !== '') return node.label
+      return typeof id === 'string' ? id : String(id ?? '')
+    }
+
+    // ---------------------------------------------------------------------
+    // Per-tab store (visualization state management)
+    // ---------------------------------------------------------------------
+    const DEFAULT_VIEW_STATE = () => ({ level: 'overview', focusId: null, expandedIds: [], filter: { classes: [], relations: [], text: '' } })
+
+    // Shared domain cache: parsing is the expensive part, dedupe it globally.
+    const domainCache = new Map()
+    const domainInflight = new Map()
+    const CACHE_LIMIT = 8
+
+    function createStore() {
+      let state = { status: 'idle', error: null, kg: null, ontology: null, viewState: DEFAULT_VIEW_STATE() }
+      const listeners = new Set()
+
+      function set(patch) {
+        state = { ...state, ...patch }
+        for (const listener of listeners) listener()
+      }
+
+      function setViewState(next) {
+        const viewState = typeof next === 'function' ? next(state.viewState) : next
+        state = { ...state, viewState }
+        for (const listener of listeners) listener()
+      }
+
+      async function load(source) {
+        const key = sourceKey(source)
+        if (domainCache.has(key)) {
+          const cached = domainCache.get(key)
+          set({ status: 'ready', error: null, kg: cached.kg, ontology: cached.ontology })
+          setViewState(DEFAULT_VIEW_STATE())
+          return cached
+        }
+        if (domainInflight.has(key)) return domainInflight.get(key)
+
+        set({ status: 'loading', error: null })
+        const task = (async () => {
+          const { rdf, parser, ontology } = await loadDomain()
+          const kg = source.kind === 'text'
+            ? await rdf.parseRdfText(source.text, source.format, { parser, baseIRI: source.baseIRI })
+            : await rdf.fetchRdf(source.url, source.format, { parser })
+          const ont = ontology.buildOntology(kg)
+          const result = { kg, ontology: ont }
+          domainCache.set(key, result)
+          while (domainCache.size > CACHE_LIMIT) domainCache.delete(domainCache.keys().next().value)
+          return result
+        })()
+        domainInflight.set(key, task)
+        try {
+          const result = await task
+          set({ status: 'ready', error: null, kg: result.kg, ontology: result.ontology })
+          setViewState(DEFAULT_VIEW_STATE())
+          return result
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          set({ status: 'error', error: message })
+          throw error
+        } finally {
+          domainInflight.delete(key)
+        }
+      }
+
+      return {
+        getSnapshot: () => state,
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+        setViewState,
+        load,
+      }
+    }
+
+    const stores = new Map()
+    function getStore(providerId) {
+      if (!stores.has(providerId)) stores.set(providerId, createStore())
+      return stores.get(providerId)
+    }
+
+    function useStore(store) {
+      const [snapshot, setSnapshot] = React.useState(() => store.getSnapshot())
+      React.useEffect(() => store.subscribe(() => setSnapshot(store.getSnapshot())), [store])
+      return snapshot
+    }
+
+    // ---------------------------------------------------------------------
+    // Strings
+    // ---------------------------------------------------------------------
     const en = {
       loading: 'Loading knowledge graph…',
       loadError: 'Could not load the knowledge graph',
       loadFailed: 'Load failed',
       empty: 'No RDF triples found in this source.',
       nodesEdges: (nodes, edges) => `${nodes} nodes · ${edges} edges`,
-      legendResource: 'Resource',
+      showing: (shown, total) => (shown === total ? '' : ` · showing ${shown} of ${total}`),
+      legendClass: 'Class',
+      legendResource: 'Entity',
       legendBlank: 'Blank node',
-      selectedHint: 'Click empty space to clear',
+      legendGhost: 'Neighbour',
+      back: 'Back',
+      overview: 'Overview',
+      selectedHint: 'Click a node to focus it · click empty space to clear',
       propsLabel: 'Properties',
+      typeLabel: 'Type',
       sourceLabel: 'RDF source URL',
       formatLabel: 'Format',
       load: 'Load',
       loadingAction: 'Loading…',
+      example: 'Load example ontology',
       extract: 'Extract corpora',
       extracting: 'Extracting…',
       corporaLabel: 'LLM-readable corpora',
@@ -82,6 +213,21 @@ window.__ModuleLoader__.load({
       entitiesLabel: 'Entities',
       relationsLabel: 'Relations',
       literalsLabel: 'Literal values',
+      classesLabel: 'Classes',
+      instancesLabel: 'Instances',
+      propertiesLabel: 'Properties',
+      ontologyLabel: 'Ontology',
+      hierarchyLabel: 'Class hierarchy',
+      noClasses: 'No ontology classes detected in this source.',
+      members: (n) => `${n} member${n === 1 ? '' : 's'}`,
+      filtersLabel: 'Semantic filters',
+      filterClass: 'Class',
+      filterRelation: 'Relation',
+      filterText: 'Search label',
+      allOption: 'All',
+      exampleLoaded: 'Example ontology loaded (in-memory).',
+      emptyFocus: 'No focus selected.',
+      untyped: 'untyped',
     }
 
     const FORMATS = [
@@ -90,484 +236,49 @@ window.__ModuleLoader__.load({
       { value: 'application/n-triples', label: en.formatNTriples },
     ]
 
-    // Well-known namespaces used to render readable `prefix:local` labels.
-    const PREFIXES = [
-      ['foaf', 'http://xmlns.com/foaf/0.1/'],
-      ['rdf', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'],
-      ['rdfs', 'http://www.w3.org/2000/01/rdf-schema#'],
-      ['owl', 'http://www.w3.org/2002/07/owl#'],
-      ['xsd', 'http://www.w3.org/2001/XMLSchema#'],
-      ['dc', 'http://purl.org/dc/elements/1.1/'],
-      ['dct', 'http://purl.org/dc/terms/'],
-      ['schema', 'http://schema.org/'],
-      ['vcard', 'http://www.w3.org/2006/vcard/ns#'],
-      ['geo', 'http://www.w3.org/2003/01/geo/wgs84_pos#'],
-      ['doap', 'http://usefulinc.com/ns/doap#'],
-      ['skos', 'http://www.w3.org/2004/02/skos/core#'],
-      ['sioc', 'http://rdfs.org/sioc/ns#'],
-      ['solid', 'http://www.w3.org/ns/solid/terms#'],
-      ['space', 'http://www.w3.org/ns/pim/space#'],
-      ['ldp', 'http://www.w3.org/ns/ldp#'],
-      ['cert', 'http://www.w3.org/ns/auth/cert#'],
-      ['rsa', 'http://www.w3.org/ns/auth/rsa#'],
-      ['cc', 'http://creativecommons.org/ns#'],
-      ['w3c', 'http://www.w3.org/data#'],
-      ['card', 'https://www.w3.org/People/Berners-Lee/card#'],
-    ]
-    const PREFIX_ENTRIES = PREFIXES
-      .map(([prefix, ns]) => ({ prefix, ns }))
-      .sort((a, b) => b.ns.length - a.ns.length)
-
-    // ---------------------------------------------------------------------------
-    // Small helpers
-    // ---------------------------------------------------------------------------
-    function readToken(name, fallback) {
-      try {
-        // DSH theme tokens are defined on `body` (and `body[data-ds-dark-theme]`),
-        // not on `<html>`, so read from `body` to get the active theme's value.
-        const root = document.body || document.documentElement
-        const value = window.getComputedStyle(root).getPropertyValue(name).trim()
-        return value || fallback
-      } catch (error) {
-        return fallback
-      }
-    }
-
-    function clamp(value, min, max) {
-      return Math.max(min, Math.min(max, value))
-    }
-
-    function truncate(text, max) {
-      const s = String(text ?? '')
-      return s.length <= max ? s : `${s.slice(0, max - 1)}…`
-    }
-
-    /** Render a compact, human-readable label for an IRI. */
-    function prettify(iri) {
-      if (typeof iri !== 'string' || iri === '') return '(blank)'
-      for (const entry of PREFIX_ENTRIES) {
-        if (iri === entry.ns) return `${entry.prefix}:`
-        if (iri.startsWith(entry.ns)) return `${entry.prefix}:${iri.slice(entry.ns.length)}`
-      }
-      const hash = iri.lastIndexOf('#')
-      const slash = iri.lastIndexOf('/')
-      const cut = Math.max(hash, slash)
-      if (cut >= 0 && cut < iri.length - 1) return iri.slice(cut + 1)
-      if (cut === iri.length - 1) {
-        const prev = iri.lastIndexOf('/', cut - 1)
-        return prev >= 0 ? iri.slice(prev + 1, cut) : iri
-      }
-      return iri
-    }
-
-    function detectFormat(text, requested) {
-      if (requested === 'application/n-triples') return 'application/n-triples'
-      if (requested === 'text/n3') return 'text/n3'
-      // Auto-detect: N-Triples starts with `<subject> <predicate> <object>`.
-      for (const raw of String(text ?? '').split('\n')) {
-        const line = raw.trim()
-        if (line === '' || line.startsWith('#')) continue
-        return /^<\S+>\s+<\S+>\s+[<"_:]/.test(line) ? 'application/n-triples' : 'text/n3'
-      }
-      return 'text/n3'
-    }
-
-    // ---------------------------------------------------------------------------
-    // Knowledge Graph data model (engine- and parser-agnostic)
-    // ---------------------------------------------------------------------------
-    // node: { id, label, kind: 'resource' | 'blank', value, props: [{label,value}] }
-    // edge: { id, source, target, label }
-    // The model deliberately carries no layout coordinates: layout is an engine
-    // concern, so the persisted record stays portable across engines.
-
-    // ---------------------------------------------------------------------------
-    // RDF parsing seam
-    // ---------------------------------------------------------------------------
-    // RdfParser = { parse(text, { format, baseIRI }) -> Promise<KnowledgeGraph> }
-
-    /** Build a KnowledgeGraph from an array of N3.js quads (RDF terms). */
-    function buildKnowledgeGraph(quads) {
-      const nodeMap = new Map()
-      const edges = []
-      const relationCounts = new Map()
-      let literalCount = 0
-
-      function termId(term) {
-        if (term.termType === 'BlankNode') return `_:${term.value}`
-        if (term.termType === 'NamedNode') return term.value
-        if (term.termType === 'Literal') return `literal:${term.value}`
-        return String(term.value ?? 'term')
-      }
-
-      function ensureNode(term) {
-        const id = termId(term)
-        if (nodeMap.has(id)) return nodeMap.get(id)
-        const node = {
-          id,
-          kind: term.termType === 'BlankNode' ? 'blank' : 'resource',
-          value: term.value,
-          label: term.termType === 'BlankNode' ? `_:${truncate(term.value, 24)}` : prettify(term.value),
-          props: [],
-        }
-        nodeMap.set(id, node)
-        return node
-      }
-
-      for (const quad of quads ?? []) {
-        if (quad === null || quad === undefined) continue
-        const { subject, predicate, object } = quad
-        const predLabel = prettify(predicate && predicate.value)
-        relationCounts.set(predLabel, (relationCounts.get(predLabel) || 0) + 1)
-
-        if (object && object.termType === 'Literal') {
-          literalCount += 1
-          const subjectNode = ensureNode(subject)
-          subjectNode.props.push({ label: predLabel, value: truncate(object.value, 72) })
-          continue
-        }
-
-        const source = ensureNode(subject)
-        const target = ensureNode(object)
-        edges.push({ id: `e${edges.length}`, source: source.id, target: target.id, label: predLabel })
-      }
-
-      const nodes = [...nodeMap.values()]
-      const entities = [...new Set(nodes.filter((n) => n.kind === 'resource').map((n) => n.label))].filter(Boolean)
-      const relations = [...relationCounts.keys()]
-      const stats = { nodeCount: nodes.length, edgeCount: edges.length, literalCount }
-      return { nodes, edges, stats, entities: entities.slice(0, 200), relations }
-    }
-
-    /** Default RDF parser adapter (N3.js), registered in RDF_PARSER_REGISTRY. */
-    function createN3RdfParser() {
-      let mod = null
-      let loading = null
-      function load() {
-        if (loading === null) {
-          loading = import(N3_URL)
-            .then((m) => { mod = m; return m })
-            .catch((error) => { loading = null; throw error })
-        }
-        return loading
-      }
-      return {
-        async parse(text, options = {}) {
-          const n3 = await load()
-          const format = detectFormat(text, options.format)
-          const parser = new n3.Parser({ format, baseIRI: options.baseIRI })
-          const quads = await Promise.resolve(parser.parse(text))
-          return buildKnowledgeGraph(quads)
-        },
-      }
-    }
-
-    const RDF_PARSER_REGISTRY = { n3: createN3RdfParser }
-
-    // One parser instance is enough: the adapter caches the N3 module and the
-    // browser caches the imported module.
-    const n3Parser = createN3RdfParser()
-
-    async function fetchRdf(url, format = 'auto') {
-      const response = await fetch(url)
-      if (!response.ok) throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`)
-      const text = await response.text()
-      return n3Parser.parse(text, { format, baseIRI: url })
-    }
-
-    // ---------------------------------------------------------------------------
-    // Knowledge Graph engine seam
-    // ---------------------------------------------------------------------------
-    // KnowledgeGraphEngine = {
-    //   render(graph): Promise<void>  — build the underlying graph, lay it out,
-    //                                   and draw it into the mounted container.
-    //   fit(): void                   — fit the camera to the graph.
-    //   destroy(): void               — release all renderer resources.
-    // }
-    // `createSigmaEngine(container, handlers)` is the sigma.js adapter; future
-    // adapters implement the same object shape and register in KG_ENGINE_REGISTRY.
-
-    function createSigmaEngine(container, handlers = {}) {
-      let sigma = null
-      let graph = null
-      let deps = null
-      let depsLoading = null
-      let hovered = null
-      let pinned = null
-      let disposed = false
-      let renderSeq = 0
-      let resizeObserver = null
-
-      function loadDeps() {
-        if (depsLoading === null) {
-          depsLoading = Promise.all([
-            import(SIGMA_URL),
-            import(GRAPHOLOGY_URL),
-            import(FORCE_ATLAS2_URL),
-          ])
-            .then(([sigmaMod, graphMod, fa2Mod]) => {
-              deps = {
-                Sigma: sigmaMod.default,
-                MultiDirectedGraph: graphMod.MultiDirectedGraph,
-                forceAtlas2: fa2Mod.default,
-              }
-              return deps
-            })
-            .catch((error) => { depsLoading = null; throw error })
-        }
-        return depsLoading
-      }
-
-      function palette() {
-        return {
-          label: readToken('--dsw-alias-label-primary', '#171717'),
-          muted: readToken('--dsw-alias-label-secondary', '#737373'),
-          brand: readToken('--dsw-alias-brand-primary', '#247bbf'),
-          edge: readToken('--dsw-alias-label-primary', '#374151'),
-          blank: readToken('--dsw-alias-state-warn-primary', '#d97706'),
-        }
-      }
-
-      // sigma.js hard-codes a white pill behind the hovered node label. Instead,
-      // fill the pill with the node's own color (blue resource / orange blank)
-      // and keep the label name white, so the hovered label always stands out.
-      function drawNodeHover(context, node, settings) {
-        const labelSize = settings.labelSize ?? 14
-        const labelFont = settings.labelFont ?? 'Arial'
-        const labelWeight = settings.labelWeight ?? 'normal'
-        context.font = `${labelWeight} ${labelSize}px ${labelFont}`
-        context.fillStyle = typeof node.pillColor === 'string' && node.pillColor !== ''
-          ? node.pillColor
-          : (typeof node.color === 'string' ? node.color : '#247bbf')
-        context.shadowOffsetX = 0
-        context.shadowOffsetY = 0
-        context.shadowBlur = 8
-        context.shadowColor = '#000'
-
-        const pad = 2
-        if (typeof node.label === 'string') {
-          const textWidth = context.measureText(node.label).width
-          const pillWidth = Math.round(textWidth + 5)
-          const pillHeight = Math.round(labelSize + 2 * pad)
-          const radius = Math.max(node.size, labelSize / 2) + pad
-          const angle = Math.asin(pillHeight / 2 / radius)
-          const offset = Math.sqrt(Math.abs(Math.pow(radius, 2) - Math.pow(pillHeight / 2, 2)))
-          context.beginPath()
-          context.moveTo(node.x + offset, node.y + pillHeight / 2)
-          context.lineTo(node.x + radius + pillWidth, node.y + pillHeight / 2)
-          context.lineTo(node.x + radius + pillWidth, node.y - pillHeight / 2)
-          context.lineTo(node.x + offset, node.y - pillHeight / 2)
-          context.arc(node.x, node.y, radius, angle, -angle)
-          context.closePath()
-          context.fill()
-        } else {
-          context.beginPath()
-          context.arc(node.x, node.y, node.size + pad, 0, Math.PI * 2)
-          context.closePath()
-          context.fill()
-        }
-
-        context.shadowOffsetX = 0
-        context.shadowOffsetY = 0
-        context.shadowBlur = 0
-        if (node.label) {
-          context.fillStyle = '#ffffff'
-          context.fillText(node.label, node.x + node.size + 3, node.y + labelSize / 3)
-        }
-      }
-
-      function seedCircular(g) {
-        const order = g.order || 0
-        const radius = Math.max(24, Math.sqrt(order) * 16)
-        let i = 0
-        g.forEachNode((node) => {
-          const angle = (i / Math.max(1, order)) * Math.PI * 2
-          g.setNodeAttribute(node, 'x', Math.cos(angle) * radius)
-          g.setNodeAttribute(node, 'y', Math.sin(angle) * radius)
-          i += 1
-        })
-      }
-
-      function positionsValid(g) {
-        let valid = true
-        g.forEachNode((node, attrs) => {
-          if (!Number.isFinite(attrs.x) || !Number.isFinite(attrs.y)) valid = false
-        })
-        return valid
-      }
-
-      function layout(g) {
-        seedCircular(g)
-        try {
-          deps.forceAtlas2.assign(g, {
-            iterations: 150,
-            settings: { gravity: 1, scalingRatio: 10, slowDown: 1, strongGravityMode: true, barnesHutOptimize: false },
-          })
-          if (!positionsValid(g)) seedCircular(g)
-        } catch (error) {
-          console.warn('dsh-kgv: forceAtlas2 layout failed, keeping circular layout', error)
-        }
-      }
-
-      function buildGraphology(kg) {
-        const g = new deps.MultiDirectedGraph()
-        const c = palette()
-        const degree = new Map()
-        for (const edge of kg.edges) {
-          degree.set(edge.source, (degree.get(edge.source) || 0) + 1)
-          degree.set(edge.target, (degree.get(edge.target) || 0) + 1)
-        }
-        for (const node of kg.nodes) {
-          const d = degree.get(node.id) || 0
-          const size = clamp(7 + Math.sqrt(d) * 2, 7, 18)
-          const color = node.kind === 'blank' ? c.blank : c.brand
-          g.addNode(node.id, { label: node.label, kind: node.kind, size, color, pillColor: color })
-        }
-        for (const edge of kg.edges) {
-          if (!g.hasNode(edge.source) || !g.hasNode(edge.target)) continue
-          g.addEdgeWithKey(edge.id, edge.source, edge.target, { label: edge.label, color: c.edge, size: 3 })
-        }
-        return g
-      }
-
-      function focusNode() {
-        return hovered !== null ? hovered : pinned
-      }
-
-      function applyHighlight() {
-        if (sigma === null || graph === null) return
-        try {
-          const focused = focusNode()
-          if (focused === null) {
-            sigma.setSetting('nodeReducer', null)
-            sigma.setSetting('edgeReducer', null)
-          } else {
-            const c = palette()
-            sigma.setSetting('nodeReducer', (node, data) => {
-              if (node === focused || graph.hasEdge(focused, node) || graph.hasEdge(node, focused)) {
-                return { ...data, zIndex: 10, color: c.brand, size: Math.max(6, (data.size || 6) * 1.3) }
-              }
-              return { ...data, color: c.muted, label: '', size: Math.max(2, (data.size || 6) * 0.55) }
-            })
-            sigma.setSetting('edgeReducer', (edge, data) => {
-              const ext = graph.extremities(edge)
-              if (ext[0] === focused || ext[1] === focused) return { ...data, color: c.brand, size: 2.5 }
-              return { ...data, color: c.muted, size: 0.6, label: '' }
-            })
-          }
-          sigma.refresh()
-        } catch (error) {
-          console.warn('dsh-kgv: highlight failed', error)
-        }
-      }
-
-      function settings() {
-        const c = palette()
-        return {
-          defaultNodeType: 'circle',
-          defaultEdgeType: 'arrow',
-          defaultDrawNodeHover: drawNodeHover,
-          renderLabels: true,
-          renderEdgeLabels: true,
-          labelColor: { color: c.label },
-          labelSize: 13,
-          labelWeight: 'bold',
-          edgeLabelColor: { color: c.label },
-          edgeLabelSize: 11,
-          edgeLabelWeight: 'bold',
-          minEdgeThickness: 2,
-          minCameraRatio: 0.2,
-          maxCameraRatio: 6,
-          enableEdgeEvents: false,
-        }
-      }
-
-      function bindEvents() {
-        sigma.on('enterNode', ({ node }) => { hovered = node; applyHighlight(); if (handlers.onNodeHover) handlers.onNodeHover(node) })
-        sigma.on('leaveNode', () => { hovered = null; applyHighlight() })
-        sigma.on('clickNode', ({ node }) => {
-          pinned = pinned === node ? null : node
-          applyHighlight()
-          if (handlers.onNodeClick) handlers.onNodeClick(pinned)
-        })
-        sigma.on('clickStage', () => { pinned = null; applyHighlight(); if (handlers.onStageClick) handlers.onStageClick() })
-      }
-
-      function fit() {
-        if (sigma === null) return
-        try {
-          sigma.getCamera().animatedReset({ duration: 350 })
-        } catch (error) {
-          try { sigma.refresh() } catch (error2) { /* noop */ }
-        }
-      }
-
-      function observeResize() {
-        if (typeof window.ResizeObserver !== 'function' || container === null) return
-        if (resizeObserver === null) {
-          resizeObserver = new window.ResizeObserver(() => {
-            if (sigma === null) return
-            try { sigma.resize(); sigma.refresh() } catch (error) { /* noop */ }
-          })
-        }
-        resizeObserver.observe(container)
-      }
-
-      async function render(kg) {
-        const seq = ++renderSeq
-        await loadDeps()
-        if (disposed || seq !== renderSeq) return
-        if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
-        graph = buildGraphology(kg)
-        layout(graph)
-        sigma = new deps.Sigma(graph, container, settings())
-        bindEvents()
-        observeResize()
-        fit()
-      }
-
-      function destroy() {
-        disposed = true
-        if (resizeObserver !== null) { try { resizeObserver.disconnect() } catch (error) { /* noop */ } resizeObserver = null }
-        if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
-        graph = null
-        hovered = null
-        pinned = null
-      }
-
-      return { render, fit, destroy }
-    }
-
-    const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }
-
-    // ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------
     // Styles
-    // ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------
     const styles = h('style', null, `
       .dsw-kgv-canvas { position: absolute; inset: 0; overflow: hidden; }
       .dsw-kgv-canvas-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
       .dsw-kgv-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         padding: 24px; text-align: center; font-size: 13px; color: var(--dsw-alias-label-secondary);
         background: var(--dsw-alias-bg-base); }
-      .dsw-kgv-badge { position: absolute; top: 10px; left: 10px; font-size: 12px; line-height: 20px;
+      .dsw-kgv-topbar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center;
+        gap: 6px; z-index: 2; pointer-events: none; }
+      .dsw-kgv-topbar > * { pointer-events: auto; }
+      .dsw-kgv-breadcrumb { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap;
+        background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 8px; padding: 2px 4px; max-width: 60%; }
+      .dsw-kgv-crumb { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary);
+        font-size: 12px; line-height: 20px; padding: 1px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+      .dsw-kgv-crumb:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3, rgba(0,0,0,0.08)); }
+      .dsw-kgv-crumb-active { color: var(--dsw-alias-label-primary); font-weight: 600; }
+      .dsw-kgv-crumb-sep { color: var(--dsw-alias-label-secondary); font-size: 12px; padding: 0 1px; }
+      .dsw-kgv-back { appearance: none; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 20px; padding: 1px 8px; border-radius: 8px; cursor: pointer; }
+      .dsw-kgv-back:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-badge { position: absolute; top: 10px; right: 10px; font-size: 12px; line-height: 20px;
         padding: 0 8px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2);
-        color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); z-index: 1; }
-      .dsw-kgv-legend { position: absolute; bottom: 10px; left: 10px; display: flex; gap: 12px;
+        color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); z-index: 2; }
+      .dsw-kgv-legend { position: absolute; bottom: 10px; left: 10px; display: flex; gap: 12px; flex-wrap: wrap;
         font-size: 12px; line-height: 20px; color: var(--dsw-alias-label-secondary);
         background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
-        padding: 4px 10px; border-radius: 8px; z-index: 1; }
+        padding: 4px 10px; border-radius: 8px; z-index: 2; }
       .dsw-kgv-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
       .dsw-kgv-legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-      .dsw-kgv-selected { position: absolute; top: 10px; right: 10px; max-width: 260px;
+      .dsw-kgv-selected { position: absolute; top: 44px; right: 10px; max-width: 280px;
         background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
         border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--dsw-alias-label-primary);
-        z-index: 1; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
+        z-index: 2; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
       .dsw-kgv-selected-title { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
       .dsw-kgv-selected-kind { color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
       .dsw-kgv-selected-prop { color: var(--dsw-alias-label-secondary); margin-bottom: 2px; word-break: break-word; }
       .dsw-kgv-selected-hint { color: var(--dsw-alias-label-secondary); margin-top: 6px; opacity: 0.75; }
       .dsw-kgv-field { margin-bottom: 12px; }
       .dsw-kgv-label { display: block; font-size: 12px; color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
-      .dsw-kgv-input, .dsw-kgv-select { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
+      .dsw-kgv-input, .dsw-kgv-select, .dsw-kgv-textarea { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
         font-size: 13px; line-height: 20px; padding: 4px 8px; }
       .dsw-kgv-button { appearance: none; width: 100%; border: 1px solid var(--dsw-alias-border-l2);
@@ -586,132 +297,260 @@ window.__ModuleLoader__.load({
         font-family: inherit; padding: 8px; }
       .dsw-kgv-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-top: 8px; word-break: break-word; }
       .dsw-kgv-hint-error { color: var(--dsw-alias-state-error-primary); }
+      .dsw-kgv-section { margin-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 12px; }
+      .dsw-kgv-tree { margin: 0; padding: 0; list-style: none; }
+      .dsw-kgv-tree-row { appearance: none; border: 0; background: transparent; display: flex; align-items: center; gap: 6px;
+        width: 100%; text-align: left; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 22px;
+        padding: 1px 6px; border-radius: 5px; cursor: pointer; }
+      .dsw-kgv-tree-row:hover { background: var(--dsw-alias-bg-layer-2); }
+      .dsw-kgv-tree-count { color: var(--dsw-alias-label-secondary); }
+      .dsw-kgv-tree-node { padding-left: 12px; }
+      .dsw-kgv-inline-buttons { display: flex; gap: 8px; }
+      .dsw-kgv-inline-buttons .dsw-kgv-button { flex: 1; }
     `)
 
-    // ---------------------------------------------------------------------------
-    // React components
-    // ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------
+    // Canvas
+    // ---------------------------------------------------------------------
     function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId }) {
+      const store = getStore(providerId)
+      const snapshot = useStore(store)
+
       const hostRef = React.useRef(null)
       const engineRef = React.useRef(null)
-      const kgRef = React.useRef(null)
-      const [load, setLoad] = React.useState({ state: 'idle' })
+      const domainRef = React.useRef(null)
+      const viewRef = React.useRef(null)
+      const [engineReady, setEngineReady] = React.useState(false)
+      const [viewMeta, setViewMeta] = React.useState(null)
       const [selected, setSelected] = React.useState(null)
 
       const data = record ?? {}
-      const url = typeof data.url === 'string' && data.url.trim() !== '' ? data.url.trim() : DEFAULT_RDF_URL
 
-      // Create the engine once; the engine is behind the KnowledgeGraphEngine
-      // interface, so the component never references sigma.js directly.
+      // Create the engine once (the engine seam is behind `loadEngineApi`).
       React.useEffect(() => {
-        if (hostRef.current === null) return
-        const engine = KG_ENGINE_REGISTRY.sigma(hostRef.current, {
-          onNodeClick: (id) => {
-            if (id === null || id === undefined) { setSelected(null); return }
-            const kg = kgRef.current
-            const node = kg && Array.isArray(kg.nodes) ? kg.nodes.find((n) => n.id === id) : null
-            setSelected(node ?? { id, label: id, kind: 'resource', props: [] })
-          },
-          onStageClick: () => setSelected(null),
-        })
-        engineRef.current = engine
+        let cancelled = false
+        loadEngineApi().then((engineApi) => {
+          if (cancelled || hostRef.current === null) return
+          const engine = engineApi.createSigmaEngine(hostRef.current, {
+            onNodeClick: (id) => clickRef.current(id),
+            onStageClick: () => stageRef.current(),
+          }, { loadDeps: loadEngineDeps })
+          engineRef.current = engine
+          setEngineReady(true)
+        }).catch((error) => console.error('dsh-kgv: engine init failed', error))
         return () => {
-          try { engine.destroy() } catch (error) { /* noop */ }
+          cancelled = true
+          const engine = engineRef.current
           engineRef.current = null
+          if (engine !== null) { try { engine.destroy() } catch (error) { /* noop */ } }
         }
       }, [])
 
-      // Fetch + parse + render whenever the persisted source URL changes.
+      // Load the source whenever the persisted record changes.
       React.useEffect(() => {
-        const engine = engineRef.current
-        if (engine === null || hostRef.current === null) return
         let cancelled = false
-        setLoad({ state: 'loading' })
-        fetchRdf(url, data.format ?? 'auto')
-          .then(async (kg) => {
-            if (cancelled) return
-            kgRef.current = kg
-            setSelected(null)
-            if (kg.nodes.length === 0) {
-              setLoad({ state: 'ready', stats: kg.stats })
-              return
-            }
-            await engine.render(kg)
-            if (cancelled) return
-            setLoad({ state: 'ready', stats: kg.stats })
-            // On the first auto-load (no persisted source) persist the summary so
-            // Extract corpora works immediately; otherwise the editor owns it.
-            if (!(typeof data.url === 'string' && data.url.trim() !== '')) {
-              onChange({
-                url,
-                format: data.format ?? 'auto',
-                stats: kg.stats,
-                entities: kg.entities,
-                relations: kg.relations,
-                loadedAt: Date.now(),
-              })
-            }
-          })
-          .catch((error) => {
-            if (cancelled) return
-            setLoad({ state: 'error', message: error instanceof Error ? error.message : String(error) })
-          })
+        loadDomain().then((domain) => {
+          if (cancelled) return
+          domainRef.current = domain
+          const source = resolveSource(data, domain)
+          store.load(source)
+            .then(() => {
+              if (cancelled) return
+              // First auto-load (no persisted source): persist the summary so
+              // Extract corpora and the host transform work immediately.
+              if (!hasSource(data)) {
+                const snap = store.getSnapshot()
+                onChange(persistSummary(data, source, snap, domain))
+              }
+            })
+            .catch(() => { /* status shown from the store snapshot */ })
+        }).catch((error) => console.error('dsh-kgv: domain load failed', error))
         return () => { cancelled = true }
-      }, [url])
+      }, [data.url, data.format, data.inline])
 
-      // Re-render the graph when the theme flips (dark/light) so node/edge/label
-      // colors always match the active background.
+      // Recompute + re-render the current view when kg/viewState change.
+      const renderRef = React.useRef(null)
+      renderRef.current = async () => {
+        const domain = domainRef.current
+        const engine = engineRef.current
+        const snap = store.getSnapshot()
+        if (domain === null || engine === null || snap.kg === null || snap.ontology === null) return
+        const view = domain.semantic.selectView(snap.kg, snap.ontology, snap.viewState, { maxNodes: MAX_RENDER_NODES })
+        viewRef.current = view
+        setViewMeta(view.meta)
+        setSelected((current) => (current !== null && view.nodes.some((n) => n.id === current) ? current : null))
+        await engine.render(view)
+      }
+
+      React.useEffect(() => {
+        if (!engineReady) return
+        void renderRef.current().catch((error) => console.error('dsh-kgv: render failed', error))
+      }, [snapshot.kg, snapshot.viewState, snapshot.ontology, engineReady])
+
+      // Re-render on theme flip so concrete colors match the active background.
       React.useEffect(() => {
         if (typeof window.MutationObserver !== 'function' || !document.body) return
         const observer = new window.MutationObserver(() => {
-          const engine = engineRef.current
-          const kg = kgRef.current
-          if (engine !== null && kg !== null) void engine.render(kg)
+          void renderRef.current().catch(() => {})
         })
         observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
         return () => observer.disconnect()
       }, [])
 
+      const nodeById = React.useMemo(() => {
+        const view = viewRef.current
+        const map = new Map()
+        if (view !== null) for (const n of view.nodes) map.set(n.id, n)
+        return map
+      }, [viewMeta])
+
+      const clickRef = React.useRef(null)
+      clickRef.current = (id) => {
+        if (id === null || id === undefined) { setSelected(null); return }
+        const domain = domainRef.current
+        const snap = store.getSnapshot()
+        if (domain === null || snap.kg === null || snap.ontology === null) return
+        const node = nodeById.get(id)
+        if (node !== undefined) {
+          const next = domain.semantic.advanceFocus(snap.kg, snap.ontology, snap.viewState, node)
+          store.setViewState(next)
+        }
+        setSelected(id)
+      }
+
+      const stageRef = React.useRef(null)
+      stageRef.current = () => setSelected(null)
+
+      const goUp = () => {
+        const domain = domainRef.current
+        const snap = store.getSnapshot()
+        if (domain !== null && snap.kg !== null && snap.ontology !== null) {
+          store.setViewState(domain.semantic.goUp(snap.kg, snap.ontology, snap.viewState))
+        }
+      }
+
+      const goTo = (crumb) => {
+        store.setViewState((vs) => ({
+          ...vs,
+          level: crumb.level,
+          focusId: crumb.id,
+          expandedIds: [],
+        }))
+      }
+
+      const kg = snapshot.kg
+      const ontology = snapshot.ontology
+      const meta = viewMeta
+
+      const crumbs = meta?.breadcrumb ?? [{ id: null, label: en.overview, level: 'overview' }]
+      const selectedNode = selected !== null ? (nodeById.get(selected) ?? null) : null
+      const selectedKgNode = selected !== null && kg !== null ? kg.nodes.find((n) => n.id === selected) : null
+
       const palette = {
-        brand: readToken('--dsw-alias-brand-primary', '#247bbf'),
-        blank: readToken('--dsw-alias-state-warn-primary', '#d97706'),
+        class: 'var(--dsw-alias-state-success-primary)',
+        resource: 'var(--dsw-alias-brand-primary)',
+        blank: 'var(--dsw-alias-state-warn-primary)',
+        ghost: 'var(--dsw-alias-state-idle-primary)',
       }
 
       return h('div', { className: 'dsw-kgv-canvas' },
         styles,
         h('div', { ref: hostRef, className: 'dsw-kgv-canvas-frame' }),
-        load.state === 'loading' ? h('div', { className: 'dsw-kgv-state' }, en.loading) : null,
-        load.state === 'error'
-          ? h('div', { className: 'dsw-kgv-state' }, `${en.loadError}: ${load.message}`)
+        snapshot.status === 'loading' ? h('div', { className: 'dsw-kgv-state' }, en.loading) : null,
+        snapshot.status === 'error'
+          ? h('div', { className: 'dsw-kgv-state' }, `${en.loadError}: ${snapshot.error}`)
           : null,
-        load.state === 'ready' && load.stats && load.stats.nodeCount === 0
+        snapshot.status === 'ready' && kg !== null && kg.stats && kg.stats.nodeCount === 0
           ? h('div', { className: 'dsw-kgv-state' }, en.empty)
           : null,
-        load.state === 'ready' && load.stats && load.stats.nodeCount > 0
-          ? h('div', { className: 'dsw-kgv-badge' }, en.nodesEdges(load.stats.nodeCount, load.stats.edgeCount))
+        snapshot.status === 'ready' && meta !== null && meta.counts && meta.counts.nodes > 0
+          ? h('div', { className: 'dsw-kgv-topbar' },
+              crumbs.length > 1
+                ? h('button', { type: 'button', className: 'dsw-kgv-back', onClick: goUp, title: en.back }, '←')
+                : null,
+              h('div', { className: 'dsw-kgv-breadcrumb' },
+                crumbs.map((crumb, i) => [
+                  i > 0 ? h('span', { className: 'dsw-kgv-crumb-sep', key: `sep${i}` }, '›') : null,
+                  h('button', {
+                    type: 'button', key: `crumb${i}`,
+                    className: `dsw-kgv-crumb${i === crumbs.length - 1 ? ' dsw-kgv-crumb-active' : ''}`,
+                    onClick: () => goTo(crumb),
+                  }, crumb.label),
+                ])))
           : null,
-        load.state === 'ready' && load.stats && load.stats.nodeCount > 0
+        snapshot.status === 'ready' && meta !== null && meta.counts
+          ? h('div', { className: 'dsw-kgv-badge' },
+              `${en.nodesEdges(meta.counts.nodes, meta.counts.edges)}${en.showing(meta.counts.nodes, meta.counts.totalNodes)}`)
+          : null,
+        snapshot.status === 'ready' && meta !== null && meta.counts && meta.counts.nodes > 0
           ? h('div', { className: 'dsw-kgv-legend' },
-              h('span', { className: 'dsw-kgv-legend-item' },
-                h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.brand } }), en.legendResource),
-              h('span', { className: 'dsw-kgv-legend-item' },
-                h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.blank } }), en.legendBlank))
+              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.class } }), en.legendClass),
+              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.resource } }), en.legendResource),
+              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.blank } }), en.legendBlank),
+              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.ghost } }), en.legendGhost))
           : null,
-        selected !== null
+        selectedNode !== null
           ? h('div', { className: 'dsw-kgv-selected' },
-              h('div', { className: 'dsw-kgv-selected-title' }, selected.label || selected.id),
-              h('div', { className: 'dsw-kgv-selected-kind' }, selected.kind === 'blank' ? en.legendBlank : en.legendResource),
-              (selected.props ?? []).length > 0
+              h('div', { className: 'dsw-kgv-selected-title' }, selectedNode.label || selectedNode.id),
+              h('div', { className: 'dsw-kgv-selected-kind' }, kindText(selectedNode.kind)),
+              ontology !== null && selectedKgNode !== null && ontology.classOf.has(selectedKgNode.id)
+                ? h('div', { className: 'dsw-kgv-selected-kind' }, `${en.typeLabel}: ${ontologyLabel(ontology, ontology.classOf.get(selectedKgNode.id))}`)
+                : null,
+              selectedKgNode !== null && (selectedKgNode.props ?? []).length > 0
                 ? h('div', { className: 'dsw-kgv-selected-kind' }, en.propsLabel)
                 : null,
-              (selected.props ?? []).slice(0, 5).map((prop, i) =>
-                h('div', { className: 'dsw-kgv-selected-prop', key: i }, `${prop.label}: ${prop.value}`)),
+              selectedKgNode !== null
+                ? (selectedKgNode.props ?? []).slice(0, 6).map((prop, i) =>
+                    h('div', { className: 'dsw-kgv-selected-prop', key: i }, `${prop.label}: ${prop.value}`))
+                : null,
               h('div', { className: 'dsw-kgv-selected-hint' }, en.selectedHint))
           : null,
       )
     }
 
+    function kindText(kind) {
+      if (kind === 'class') return en.legendClass
+      if (kind === 'blank') return en.legendBlank
+      if (kind === 'ghost') return en.legendGhost
+      return en.legendResource
+    }
+
+    function hasSource(data) {
+      return (typeof data.url === 'string' && data.url.trim() !== '') || (typeof data.inline === 'string' && data.inline.trim() !== '')
+    }
+
+    function resolveSource(data, domain) {
+      if (typeof data.inline === 'string' && data.inline.trim() !== '') {
+        return { kind: 'text', text: data.inline, format: data.format ?? 'auto', baseIRI: data.baseIRI }
+      }
+      const url = (typeof data.url === 'string' && data.url.trim() !== '') ? data.url.trim() : domain.rdf.DEFAULT_RDF_URL
+      return { kind: 'url', url, format: data.format ?? 'auto' }
+    }
+
+    function persistSummary(data, source, snapshot, domain) {
+      const kg = snapshot.kg ?? null
+      const ontology = snapshot.ontology ?? null
+      const summary = {}
+      if (source.kind === 'url') summary.url = source.url
+      else { summary.url = ''; summary.inline = source.text; summary.baseIRI = source.baseIRI }
+      summary.format = source.format ?? 'auto'
+      if (kg !== null) {
+        summary.stats = kg.stats
+        summary.entities = kg.entities
+        summary.relations = kg.relations
+      }
+      if (ontology !== null) summary.ontology = domain.semantic.ontologySummary(ontology)
+      summary.loadedAt = Date.now()
+      return { ...data, ...summary }
+    }
+
+    // ---------------------------------------------------------------------
+    // Editor
+    // ---------------------------------------------------------------------
     function KnowledgeGraphEditor({ record, status, onChange, plaza, providerId }) {
+      const store = getStore(providerId)
+      const snapshot = useStore(store)
+
       const data = record ?? {}
       const [url, setUrl] = React.useState(typeof data.url === 'string' ? data.url : DEFAULT_RDF_URL)
       const [format, setFormat] = React.useState(data.format ?? 'auto')
@@ -725,22 +564,31 @@ window.__ModuleLoader__.load({
         const target = (url || '').trim() || DEFAULT_RDF_URL
         setError(null)
         setBusy(true)
-        fetchRdf(target, format)
-          .then((kg) => {
-            patch({
-              url: target,
-              format,
-              stats: kg.stats,
-              entities: kg.entities,
-              relations: kg.relations,
-              loadedAt: Date.now(),
-            })
-            setBusy(false)
+        store.load({ kind: 'url', url: target, format })
+          .then(async () => {
+            const domain = await loadDomain()
+            const snap = store.getSnapshot()
+            patch({ url: target, format, inline: undefined, baseIRI: undefined, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
           })
-          .catch((err) => {
-            setError(err instanceof Error ? err.message : String(err))
-            setBusy(false)
+          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setBusy(false))
+      }
+
+      const loadExample = () => {
+        setError(null)
+        setBusy(true)
+        loadDomain()
+          .then((domain) => {
+            const text = domain.rdf.EXAMPLE_ONTOLOGY_TTL
+            const baseIRI = domain.rdf.EXAMPLE_ONTOLOGY_BASE
+            return store.load({ kind: 'text', text, baseIRI, format: 'text/n3' })
+              .then(() => {
+                const snap = store.getSnapshot()
+                patch({ url: '', format: 'text/n3', inline: text, baseIRI, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+              })
           })
+          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setBusy(false))
       }
 
       const extract = () => {
@@ -750,11 +598,26 @@ window.__ModuleLoader__.load({
           .catch((err) => setError(err instanceof Error ? err.message : String(err)))
       }
 
-      const stats = data.stats ?? null
+      const kg = snapshot.kg
+      const ontology = snapshot.ontology
+      const stats = kg?.stats ?? null
+
+      const classOptions = ontology !== null
+        ? [...ontology.classIds].map((id) => ({ id, label: ontologyLabel(ontology, id) })).sort((a, b) => a.label.localeCompare(b.label))
+        : []
+      const relationOptions = kg !== null
+        ? uniqueRelations(kg.edges)
+        : []
+      const filter = snapshot.viewState.filter ?? {}
+
+      const setFilter = (partial) => store.setViewState((vs) => ({ ...vs, filter: { ...(vs.filter ?? {}), ...partial } }))
 
       return h('div', null,
         styles,
         status === 'error' ? h('div', { className: 'dsw-kgv-hint' }, en.errorHint) : null,
+        typeof data.inline === 'string' && data.inline.trim() !== ''
+          ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)
+          : null,
         h('div', { className: 'dsw-kgv-field' },
           h('label', { className: 'dsw-kgv-label' }, en.sourceLabel),
           h('input', {
@@ -764,28 +627,58 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'dsw-kgv-field' },
           h('label', { className: 'dsw-kgv-label' }, en.formatLabel),
-          h('select', {
-            className: 'dsw-kgv-select', value: format,
-            onChange: (event) => setFormat(event.target.value),
-          },
+          h('select', { className: 'dsw-kgv-select', value: format, onChange: (event) => setFormat(event.target.value) },
             FORMATS.map((option) => h('option', { key: option.value, value: option.value }, option.label))),
         ),
-        h('div', { className: 'dsw-kgv-field' },
-          h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: load },
-            busy ? en.loadingAction : en.load),
+        h('div', { className: 'dsw-kgv-inline-buttons' },
+          h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: load }, busy ? en.loadingAction : en.load),
+          h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: loadExample }, en.example),
         ),
         error !== null ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, `${en.loadFailed}: ${error}`) : null,
+
         h('div', { className: 'dsw-kgv-stats' },
           h('span', { className: 'dsw-kgv-label' }, en.summaryLabel),
           h('div', { className: 'dsw-kgv-stats-box' },
-            stats === null
-              ? en.noSummary
-              : [
-                  en.nodesEdges(stats.nodeCount, stats.edgeCount),
-                  `${en.entitiesLabel}: ${(data.entities ?? []).length}`,
-                  `${en.relationsLabel}: ${(data.relations ?? []).length}`,
-                  `${en.literalsLabel}: ${stats.literalCount ?? 0}`,
-                ].join(' · '))),
+            stats === null ? en.noSummary : summaryLines(stats, ontology, data))),
+
+        ontology !== null
+          ? h('div', { className: 'dsw-kgv-section' },
+              h('span', { className: 'dsw-kgv-label' }, en.ontologyLabel),
+              ontology.stats.classCount === 0
+                ? h('div', { className: 'dsw-kgv-hint' }, en.noClasses)
+                : h('div', null,
+                    h('div', { className: 'dsw-kgv-hint' },
+                      `${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount} · ${en.propertiesLabel}: ${ontology.stats.propertyCount}`),
+                    h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.hierarchyLabel),
+                    h(ClassTree, { ontology, onFocus: (id) => store.setViewState({ level: 'class', focusId: id, expandedIds: [], filter: filter ?? {} }) })),
+            )
+          : null,
+
+        kg !== null
+          ? h('div', { className: 'dsw-kgv-section' },
+              h('span', { className: 'dsw-kgv-label' }, en.filtersLabel),
+              h('div', { className: 'dsw-kgv-field' },
+                h('label', { className: 'dsw-kgv-label' }, en.filterClass),
+                h('select', {
+                  className: 'dsw-kgv-select',
+                  value: filter.classes?.[0] ?? '',
+                  onChange: (event) => setFilter({ classes: event.target.value ? [event.target.value] : [] }),
+                },
+                  [h('option', { key: '', value: '' }, en.allOption)].concat(classOptions.map((o) => h('option', { key: o.id, value: o.id }, o.label))))),
+              h('div', { className: 'dsw-kgv-field' },
+                h('label', { className: 'dsw-kgv-label' }, en.filterRelation),
+                h('select', {
+                  className: 'dsw-kgv-select',
+                  value: filter.relations?.[0] ?? '',
+                  onChange: (event) => setFilter({ relations: event.target.value ? [event.target.value] : [] }),
+                },
+                  [h('option', { key: '', value: '' }, en.allOption)].concat(relationOptions.map((o) => h('option', { key: o.predicate, value: o.predicate }, o.label))))),
+              h('div', { className: 'dsw-kgv-field' },
+                h('label', { className: 'dsw-kgv-label' }, en.filterText),
+                h('input', { type: 'text', className: 'dsw-kgv-input', value: filter.text ?? '', placeholder: en.filterText, onChange: (event) => setFilter({ text: event.target.value }) })),
+            )
+          : null,
+
         h('div', { className: 'dsw-kgv-corpora' },
           h('span', { className: 'dsw-kgv-label' }, en.corporaLabel),
           h('textarea', { className: 'dsw-kgv-corpora-box', readOnly: true, value: corpora ?? '', placeholder: en.corporaPlaceholder }),
@@ -794,9 +687,54 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // ---------------------------------------------------------------------------
+    function summaryLines(stats, ontology, data) {
+      const lines = [
+        en.nodesEdges(stats.nodeCount, stats.edgeCount),
+        `${en.entitiesLabel}: ${(data.entities ?? []).length}`,
+        `${en.relationsLabel}: ${(data.relations ?? []).length}`,
+        `${en.literalsLabel}: ${stats.literalCount ?? 0}`,
+      ]
+      if (ontology !== null && ontology.stats) {
+        lines.push(`${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount}`)
+      }
+      return lines.join(' · ')
+    }
+
+    function uniqueRelations(edges) {
+      const map = new Map()
+      for (const edge of edges) {
+        if (edge.predicate === undefined) continue
+        if (!map.has(edge.predicate)) map.set(edge.predicate, edge.label)
+      }
+      return [...map.entries()].map(([predicate, label]) => ({ predicate, label })).sort((a, b) => a.label.localeCompare(b.label))
+    }
+
+    function ClassTree({ ontology, onFocus, depth = 0 }) {
+      const roots = [...ontology.classIds]
+        .filter((id) => !(ontology.subclassOf.get(id)?.size > 0))
+        .sort()
+      return h('ul', { className: 'dsw-kgv-tree' },
+        roots.map((id) => h(ClassTreeItem, { key: id, id, ontology, onFocus, depth })),
+      )
+    }
+
+    function ClassTreeItem({ id, ontology, onFocus, depth }) {
+      const children = ontology.superclassOf.get(id)
+      const memberCount = ontology.instancesOf.get(id)?.size ?? 0
+      return h('li', null,
+        h('button', { type: 'button', className: 'dsw-kgv-tree-row', style: { paddingLeft: `${6 + depth * 12}px` }, onClick: () => onFocus(id) },
+          h('span', null, ontologyLabel(ontology, id)),
+          h('span', { className: 'dsw-kgv-tree-count' }, en.members(memberCount))),
+        children !== undefined && children.size > 0
+          ? h('ul', { className: 'dsw-kgv-tree' },
+              [...children].sort().map((child) => h(ClassTreeItem, { key: child, id: child, ontology, onFocus, depth: depth + 1 })))
+          : null,
+      )
+    }
+
+    // ---------------------------------------------------------------------
     // Registration
-    // ---------------------------------------------------------------------------
+    // ---------------------------------------------------------------------
     return {
       inject: ['plazaClient'],
       apply(ctx) {

@@ -2,166 +2,156 @@
 
 ## Overview
 
-dsh-kgv is a **dependent bundle** of `dsh-plaza`, structured the same way as
-`dsh-babylon`. It has no panels of its own; it contributes to Plaza on both
-sides.
+dsh-kgv is a **dependent bundle** of `dsh-plaza`. It contributes a data view on
+both sides, the same way `dsh-babylon` does. The browser half is split into
+**package-local chunks** (the DSH client module system's code-splitting
+mechanism) so each concern is a pure, unit-testable module.
 
 ```
-browser (client.js)                              Host process
-┌────────────────────────────────────┐            ┌──────────────────────────────────┐
-│ plazaClient.register({             │            │ plaza.registerProvider({          │
-│   id: 'kgv',                       │            │   id: 'kgv',                      │
-│   label: 'Knowledge Graph',        │            │   label: 'Knowledge Graph',       │
-│   canvas: KnowledgeGraphCanvas,    │            │   transform: kgvTransform,        │
-│   editor: KnowledgeGraphEditor,    │            │ })                                │
-│ })                                 │            └──────────────────────────────────┘
-│                                    │
-│ KnowledgeGraphCanvas               │
-│  └─ KG_ENGINE_REGISTRY.sigma       │
-│      └─ createSigmaEngine          │
-│          ├─ build MultiDirectedGraph
-│          ├─ circular seed + FA2    │
-│          └─ Sigma (WebGL)          │
-│ KnowledgeGraphEditor               │
-│  ├─ RDF source URL + format        │
-│  ├─ Load → RDF_PARSER_REGISTRY.n3  │
-│  └─ Extract corpora → transform    │── POST /api/plaza/kgv/transform ──▶
-└────────────────────────────────────┘            └──────────────────────────────────┘
+browser                                          Host process
+┌──────────────────────────────────────────┐     ┌──────────────────────────────────┐
+│ client.js  (entry)                       │     │ index.js                          │
+│   per-tab store + React canvas/editor    │     │   plaza.registerProvider({        │
+│   └─ require.async('./client.rdf.js')    │     │     id: 'kgv',                    │
+│   └─ require.async('./client.ontology.js')     │     label, description,           │
+│   └─ require.async('./client.semantic.js')     │     transform: kgvTransform,      │
+│   └─ require.async('./client.engine.js') │     │   })                              │
+│                                          │     └──────────────────────────────────┘
+│   plazaClient.register({ id:'kgv',       │
+│     label, canvas, editor })             │
+└──────────────────────────────────────────┘
 ```
 
-## Portability seams
-
-The requirement to avoid locking in sigma.js (and to make future migration to
-another knowledge-graph implementation cheap) is met with two small interfaces
-plus one data model, all defined in `client.js`.
-
-### 1. `KnowledgeGraph` (data model)
-
-A plain, engine- and parser-agnostic object:
-
-```js
-{
-  nodes: [{ id, label, kind: 'resource' | 'blank', value, props: [{ label, value }] }],
-  edges: [{ id, source, target, label }],
-  stats: { nodeCount, edgeCount, literalCount },
-  entities: string[],
-  relations: string[],
-}
-```
-
-The model carries **no layout coordinates**. Layout is an engine concern, so
-persisted data stays portable when the engine changes.
-
-### 2. `KnowledgeGraphEngine` (visualization seam)
-
-An object shape, not a class hierarchy:
-
-```js
-{
-  render(graph) → Promise<void>,  // build, lay out, and draw
-  fit() → void,
-  destroy() → void,
-}
-```
-
-Implementations live in `KG_ENGINE_REGISTRY`:
-
-```js
-const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }
-```
-
-`KnowledgeGraphCanvas` calls `KG_ENGINE_REGISTRY.sigma(container, handlers)`
-and talks only to the returned shape. A Cytoscape.js, vis.js, or d3-force
-adapter would implement the same shape and be registered beside it; the canvas
-component would not change.
-
-### 3. `RdfParser` (parsing seam)
-
-```js
-{ parse(text, { format, baseIRI }) → Promise<KnowledgeGraph> }
-```
-
-Implementations live in `RDF_PARSER_REGISTRY` (`n3` today). `fetchRdf` routes
-the fetch → parse → build pipeline through this seam, so a JSON-LD parser, an
-RDF/XML parser, or a server-side parser can replace N3.js without touching the
-editor.
-
-## Components
-
-### Host half — `index.js`
-
-1. **`kgvTransform(record)`** — the abstract `transform → corpora` contract:
-   renders the persisted summary (URL, entities, relations, counts) as
-   LLM-readable text.
-2. **`apply(ctx)`** — `inject: ['plaza']`; calls
-   `ctx.plaza.registerProvider({ id: 'kgv', label, description, transform })`
-   and keeps the disposer in a `ctx.effect`.
-
-### Browser half — `client.js`
-
-3. **`fetchRdf(url)`** — `fetch()` the source, parse through
-   `RDF_PARSER_REGISTRY.n3`, and return a `KnowledgeGraph`.
-4. **`KnowledgeGraphCanvas({ record, ... })`** — creates the engine once, then
-   re-fetches/re-renders when the persisted `record.url` changes. Renders
-   status, a node/edge count badge, a legend, and a selected-node detail card.
-5. **`KnowledgeGraphEditor({ record, ... })`** — RDF source URL input, format
-   select, Load button, graph summary, and Extract-corpora output.
-6. **`createSigmaEngine(container, handlers)`** — the sigma.js adapter:
-   - builds a `MultiDirectedGraph` (RDF is a multigraph: parallel predicates
-     between the same nodes are legal);
-   - seeds a circular layout, then refines with
-     `graphology-layout-forceatlas2` (falls back to circular on failure);
-   - constructs `Sigma`, binds hover/click highlighting via `nodeReducer` /
-     `edgeReducer`, observes container resize, and exposes `fit()`/`destroy()`.
-
-## Data flow
+## Data pipeline (the ontology-driven layers)
 
 ```
-first open (record = null)          user clicks Load
-  record.url = DEFAULT_RDF_URL        editor fetchRdf(url)
-        │                                └─ parse → KnowledgeGraph
-        ▼                                └─ onChange({ url, format, stats, ... })
-  canvas fetchRdf(url)                         │
-        │                                      ▼
-        └─ parse → KnowledgeGraph        Plaza persists record
-        └─ engine.render(graph)                │
-                └─ MultiDirectedGraph          ▼
-                └─ circular + FA2        canvas sees record.url change
-                └─ Sigma + fit                └─ fetch + render again
+RDF text (URL or in-memory)
+   │  client.rdf.js        createN3RdfParser → buildKnowledgeGraph
+   ▼
+KnowledgeGraph { nodes, edges, stats, entities, relations }   ← layer 1
+   │  client.ontology.js   buildOntology
+   ▼
+Ontology { classIds, propertyIds, classOf, instancesOf,        ← layer 2
+           subclassOf/superclassOf, domainOf, rangeOf, labels, stats }
+   │  client.semantic.js   selectView(state) → overview / class / entity
+   ▼
+RenderView { nodes (kind: class|resource|blank|ghost),          ← layer 3
+             edges (kind: direct|aggregate|hierarchy|type), meta }
+   │  client.engine.js     buildGraphology + layoutGraph + Sigma
+   ▼
+graphology MultiDirectedGraph → sigma.js WebGL/canvas           ← layer 4
 ```
 
-## DSH APIs used
+Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**:
+`buildOntology` and `selectView` never mutate the source `KnowledgeGraph`.
 
-| API | Use |
-|---|---|
-| `ctx.plaza.registerProvider` (Host) | Registers the `kgv` provider + `transform`. |
-| `ctx.plazaClient.register` (Client) | Registers the canvas + editor data view. |
-| `plaza.transform(id, record)` (Client) | Extract corpora via the Host `transform`. |
-| `plaza.get` / `plaza.put` (Client) | Persist the record (via Plaza's `onChange`). |
+## Module boundaries
 
-## Service `inject`
+### `client.rdf.js` — RDF data access and processing
 
-- Host `index.js`: `['plaza']`.
-- Client `client.js`: `['plazaClient']`.
+- `prettify(iri)` / `truncate` / `detectFormat` — label + format helpers.
+- `buildKnowledgeGraph(quads)` — raw triples → `KnowledgeGraph`. Literals become
+  `props` on their subject node; object-property triples become edges carrying
+  the raw predicate IRI (`edge.predicate`) plus a human label (`edge.label`).
+- `createN3RdfParser({ load })` — the `RdfParser` seam. The N3 module loader is
+  **injected** (browser passes `import(N3_URL)`, tests pass a local `n3`), so
+  the chunk itself never performs a dynamic `import()`.
+- `createRdfParsers`, `fetchRdf`, `parseRdfText`, `EXAMPLE_ONTOLOGY_TTL`.
+
+### `client.ontology.js` — semantic abstraction
+
+- `buildOntology(kg)` → `Ontology`. Classification rules:
+  1. subjects typed `rdfs:Class`/`owl:Class` are classes;
+  2. objects of `rdf:type` are classes **unless** they are meta vocabulary
+     (`rdfs:Class`, `owl:Class`, `rdf:Property`, `owl:*Property`);
+  3. subjects/objects of `rdfs:subClassOf`, and objects of `rdfs:domain`/`range`
+     are classes;
+  4. subjects typed as a property declaration, or of `rdfs:subPropertyOf`/
+     `domain`/`range`, are properties;
+  5. a typed non-class non-property subject is an instance; `classOf` holds its
+     primary type and `instancesOf` all its concrete types.
+- Queries: `labelOf`, `ancestors`, `descendants`, `allInstancesOf`,
+  `classHierarchy`.
+
+### `client.semantic.js` — summarization + LOD + filtering
+
+- `selectView(kg, ontology, state)` → `RenderView` at `state.level`:
+  - `overview` — class nodes + `subClassOf` edges + class↔class aggregate edges
+    (grouped by source-class, predicate, target-class with a `count`); falls
+    back to the raw graph when no classes exist.
+  - `class` — the focus class + direct super/sub classes + all (transitive)
+    instances + type edges + intra-instance edges + boundary aggregate edges to
+    neighbouring classes.
+  - `entity` — the focus entity + 1-hop ghost neighbours (expandable) + type
+    edges to their classes. `rdf:type` edges are schema edges, never neighbours.
+- `advanceFocus` / `goUp` — click-to-drill navigation (class → entity, ghost →
+  expand, back up one level).
+- `applyFilter` — class / relation / label filtering.
+- `finalizeView` — degree-ranked render cap (`maxNodes`, default 400) that
+  always keeps the focus node and reports `meta.truncated`.
+
+### `client.engine.js` — rendering
+
+- `buildGraphology(view, deps, palette)` / `layoutGraph(graph, deps)` — pure
+  graphology build + circular-seed/forceAtlas2 layout, exported for headless
+  tests.
+- `createSigmaEngine(container, handlers, { loadDeps })` — the
+  `KnowledgeGraphEngine` seam: builds a `MultiDirectedGraph` (RDF is a
+  multigraph), renders with sigma, binds hover/click neighbourhood
+  highlighting, observes resize, exposes `fit()`/`destroy()`.
+- **sigma@3.0.0 constraint** — only the `circle` node program and the
+  `arrow`/`line` edge programs are bundled, so this adapter never relies on
+  other node/edge types. Classes are distinguished by size + the `(n)` count
+  label; aggregate/hierarchy/type edges all use `line`; direct edges use
+  `arrow`.
+- Theme colors are resolved to concrete values (`readToken`) because sigma's
+  renderers cannot read CSS custom properties.
+
+### `client.js` — orchestration + presentation
+
+- Lazy chunk loaders (`loadDomain`, `loadEngineApi`) and the browser CDN loaders
+  (`import(SIGMA_URL)`, …) — the only place dynamic `import()` lives.
+- A **per-tab store** (`getStore(providerId)`) holding `{ status, kg, ontology,
+  viewState }`, plus a shared domain cache that dedupes fetch/parse across tabs.
+- React `KnowledgeGraphCanvas` (breadcrumb, legend, inspector) and
+  `KnowledgeGraphEditor` (source, format, example, summary, hierarchy tree,
+  filters, corpora).
+- `apply(ctx)` registers the view into `plazaClient`.
+
+## Data flow (persistence)
+
+```
+first open (record = null)              user clicks Load / example
+  canvas resolveSource(record)            editor store.load(source)
+        └─ store.load(source)                   └─ fetch/parse (cached)
+              └─ buildOntology → store          └─ onChange({ url/inline, stats, … })
+              └─ selectView → engine.render          │
+  canvas persists summary on first auto-load         ▼
+                                              Plaza persists record
+                                                     │
+                                              canvas re-renders on record change
+```
 
 ## Extension points
 
-- **New graph engine:** implement the engine shape, register it in
-  `KG_ENGINE_REGISTRY`, and update the one `KG_ENGINE_REGISTRY.sigma(...)` call.
-- **New RDF parser:** implement the parser shape, register it in
-  `RDF_PARSER_REGISTRY`, and route `fetchRdf`.
-- **New layout:** edit `layout()` / `seedCircular()` in the sigma adapter.
-- **New demo data:** change `DEFAULT_RDF_URL`.
-- **New editor field:** add a field to `KnowledgeGraphEditor` and include it in
-  the `onChange` patch (Plaza persists the whole record automatically).
+- **New graph engine:** implement `render/fit/destroy` in `client.engine.js`
+  (or a new chunk), register it in `KG_ENGINE_REGISTRY`, and select it in the
+  canvas's `loadEngineApi` call.
+- **New RDF parser:** implement `parse(text, {format, baseIRI})`, register it in
+  `createRdfParsers`, and route the store's `load`.
+- **New LOD / view:** add a `state.level` branch in `selectView`.
+- **New demo data:** change `DEFAULT_RDF_URL` / `EXAMPLE_ONTOLOGY_TTL` in
+  `client.rdf.js`.
 
-## Constraints and their implications
+## Constraints
 
-- **Static bundle client half** → only `require('react')`; sigma/graphology/
-  forceatlas2/N3 are loaded via dynamic `import()` of pinned CDN URLs.
-- **Cross-origin fetches need CORS** → jsDelivr and `raw.githubusercontent.com`
+- **Static bundle client half** — chunks are hand-written scripts that register
+  via `window.__ModuleLoader__.load({ id, chunk, factory })`; only
+  `require('react')` is baseline. Libraries load via dynamic `import()` of
+  pinned CDN URLs (in `client.js` only).
+- **Chunk serving** — a chunk file must sit next to `client.js` and be named
+  `client.<name>.js`; the module system serves it on demand from disk.
+- **sigma.js needs concrete colors** — `readToken()` resolves `--dsw-alias-*`
+  tokens at render time.
+- **Cross-origin fetches need CORS** — jsDelivr and `raw.githubusercontent.com`
   are used (both send `access-control-allow-origin: *`).
-- **sigma.js needs concrete colors** → `readToken()` resolves `--dsw-alias-*`
-  tokens to concrete values at render time (WebGL/canvas cannot use CSS vars).
-- **WebGL renderer** → a failed engine/CDN load is caught and shown as a status
-  message in the canvas.

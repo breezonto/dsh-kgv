@@ -38,4 +38,7 @@ make migration expensive; a small interface makes it a one-file change.
 
 ## Status
 
-done
+done (as of `REQ-2` the adapter lives in the `client.engine.js` chunk; the
+`KnowledgeGraphEngine` seam and the `{ render, fit, destroy }` shape are
+unchanged, and `render` now takes a semantic `RenderView` rather than a raw
+`KnowledgeGraph`).

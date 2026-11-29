@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Knowledge Graph",
-    "description": "Adds a Knowledge Graph data view to Plaza. Loads RDF (Turtle, N3, N-Triples) from a URL and renders it as an interactive node-edge graph with sigma.js, behind a portable engine interface that can be swapped for other graph libraries. Persists the source and summary across sessions."
+    "description": "Adds an ontology-driven Knowledge Graph data view to Plaza. Loads RDF (Turtle, N3, N-Triples) from a URL or in-memory, extracts an ontology (classes, hierarchy, properties), and renders semantic levels of detail — overview, class, and entity focus — with sigma.js behind a portable engine interface. Persists the source and summary across sessions."
   }
 }

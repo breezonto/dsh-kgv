@@ -6,89 +6,122 @@
 - The `dsh-plaza` plugin installed and enabled.
 - A running DSH profile with the Web GUI.
 - Browser internet access (sigma.js, graphology, forceatlas2, N3.js, and the
-  RDF source are fetched from CDN/URLs).
-- No build step: the bundle is plain JavaScript files.
+  RDF source are fetched from CDNs/URLs).
+- No runtime build step: the bundle is plain JavaScript files (chunks).
+
+## File layout
+
+| File | Purpose |
+|---|---|
+| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora). |
+| `client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
+| `client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
+| `client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
+| `client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
+| `cordis.patch.yml` | Loader patch that inserts the `kgv` row. |
+| `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` + chunk files + `engines.dsh`). |
+| `locale/*.json` | Display metadata. |
+| `icon.svg` | Panel icon. |
+| `test/` | Node test harness + unit/functional tests (`test/package.json` holds devDeps). |
+| `docs/` | Architecture, this guide, requirements change log. |
 
 ## Install (local bundle)
 
 1. Install **dsh-plaza** first.
-2. In DSH: **Settings → Plugins → Add plugin**, choose this directory.
-3. Or via the plugin manager: `install_bundle` with this directory as `target`.
+2. `plugin_manager` `install_bundle` with this directory as `target`, then
+   `set_plugin` `target: 'include:kgv'`, `enabled: true` — or **Settings →
+   Plugins → Add plugin**.
 
 ## Debug loop (fast iteration)
 
-1. Edit `client.js`, `index.js`, `package.json`, locale files, or the patch.
-2. Re-compose the plugin: `plugin_manager` `set_plugin`,
-   `target: 'include:kgv'`, `enabled: true`. (`application: applied` is the
-   authoritative signal.)
-3. Refresh the page, open **Plaza** → **Knowledge Graph**, and watch the
+1. Edit any file above.
+2. Re-compose: `plugin_manager` `set_plugin` `target: 'include:kgv'`,
+   `enabled: true`. (`application: applied` is the authoritative signal. To
+   force the client bundle re-read when only `client.js`/chunks changed, toggle
+   `enabled: false` then `true`.)
+3. Hard-refresh the page, open **Plaza** → **Knowledge Graph**, and watch the
    browser console (`F12 → Console`) for `dsh-kgv:` log/error lines.
 
-If the browser has not picked up the change, hard-refresh it (client HMR only
-rebuilds while the dev watcher runs).
+## Testing
+
+Pure chunks are unit-tested headlessly with Node's built-in runner:
+
+```sh
+cd test && npm install && node --test
+```
+
+- `test/harness/load-chunk.mjs` evaluates a chunk's
+  `window.__ModuleLoader__.load` registration in the current realm and
+  materializes its factory with a strict `require` stub.
+- `test/rdf.test.mjs`, `ontology.test.mjs`, `semantic.test.mjs`,
+  `engine.test.mjs`, `entry.test.mjs` — unit + smoke tests.
+- `test/integration.test.mjs` — real `timbl-card.n3` → n3 → ontology → LOD →
+  graphology build + layout (skips cleanly offline).
+
+The `n3`, `graphology`, and `graphology-layout-forceatlas2` devDependencies are
+**test-only**; the plugin runtime stays dependency-free (they are not in the
+package `files` and are not required by the Host half).
 
 ## Manual test checklist
 
-1. Open **Plaza** → the **Knowledge Graph** tab appears beside other data views.
-2. On first open the canvas auto-loads the default FOAF card and shows a
-   node/edge count badge plus a legend.
-3. Hover a node — its neighborhood highlights; click a node — the highlight
-   pins and a detail card shows the node's literal properties; click empty
-   space to clear.
-4. Edit the **RDF source URL** in the editor and click **Load** — the canvas
-   re-renders and the summary updates.
-5. Switch **Format** to `N-Triples` and load an `.nt` URL — parsing still works.
-6. Click **Extract corpora** — the textarea shows the LLM-readable summary.
-7. Leave Plaza and re-enter — the source URL and summary reload from Plaza's
-   storage (and the canvas re-fetches the source).
+1. Open **Plaza** → the **Knowledge Graph** tab appears.
+2. First open auto-loads the FOAF card and shows an **overview** of classes
+   (green) with hierarchy + aggregated edges, a breadcrumb, badge, and legend.
+3. Click a class → drills into its **instances** (blue) and boundary classes;
+   click an instance → focuses its **neighbourhood** (grey ghost neighbours).
+4. Click a ghost neighbour to expand it; use the breadcrumb / back button to
+   navigate up.
+5. In the editor: **Load example ontology** shows `Person`/`Student`/`Professor`
+   hierarchy; the class tree focuses classes; filters narrow the canvas.
+6. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
+7. **Extract corpora** shows the LLM-readable summary (now includes the
+   ontology).
+8. Leave Plaza and re-enter — the source and summary reload from storage.
 
 ## Adding another graph engine
 
-1. In `client.js`, implement the `KnowledgeGraphEngine` shape next to
-   `createSigmaEngine`:
-
-   ```js
-   function createCytoscapeEngine(container, handlers) {
-     return {
-       async render(graph) { /* build + draw */ },
-       fit() {},
-       destroy() {},
-     }
-   }
-   ```
-
-2. Register it: `const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine, cytoscape: createCytoscapeEngine }`.
-3. Point the canvas at it: `KG_ENGINE_REGISTRY.cytoscape(hostRef.current, …)`.
-   No other component changes are required.
+1. In `client.engine.js` (or a new `client.<name>.js` chunk), implement
+   `render(view)` / `fit()` / `destroy()`.
+2. Register it in `KG_ENGINE_REGISTRY`.
+3. Point the canvas's `loadEngineApi` at the new adapter. No other component
+   changes.
 
 ## Adding another RDF parser
 
 1. Implement `parse(text, { format, baseIRI }) → Promise<KnowledgeGraph>`.
-2. Register it in `RDF_PARSER_REGISTRY`.
-3. Route `fetchRdf` (or the editor's Load) to the new parser.
+2. Register it in `createRdfParsers` (or a new registry) and route the store's
+   `load`.
+
+## Adding another semantic level
+
+1. Add a `state.level` branch in `client.semantic.js` `selectView`, returning a
+   `RenderView` (`nodes` with `kind`, `edges` with `kind`).
+2. Wire navigation in `advanceFocus` / `goUp` and the canvas handlers.
 
 ## Coding rules
 
-- The client half is a single `window.__ModuleLoader__.load` factory; keep
-  everything inside it. Only `require('react')` is allowed — graph/parser
-  libraries load via dynamic `import()` of CDN URLs, never `require`.
+- Each chunk is a single `window.__ModuleLoader__.load({ id, chunk, factory })`
+  script. Pure chunks never call `require` or dynamic `import()` — inject
+  loaders from `client.js` (browser) or the test harness (Node).
+- Only `require('react')` is baseline; libraries load via dynamic `import()` of
+  pinned CDN URLs (in `client.js` only).
 - Register resources inside `apply` via `ctx.effect(...)` and return disposers.
-- Build all markup with `React.createElement` (no JSX) and theme tokens
-  (`var(--dsw-alias-*)`).
-- Dispose the engine in the effect cleanup (`engine.destroy()`, which calls
-  `sigma.kill()`).
-- Pin the CDN versions; do not float `@3` / `@0` / `@1`.
+- Build markup with `React.createElement` (no JSX) and theme tokens
+  (`var(--dsw-alias-*)`). Dispose the engine in effect cleanup.
+- Pin CDN versions; do not float `@3` / `@0` / `@1`.
+- sigma@3.0.0 bundles only `circle` nodes and `arrow`/`line` edges — do not set
+  other node/edge types.
 
 ## Useful verification facts
 
+- `plugin_manager` `list_bundles` → `@local/dsh-kgv` `enabled: true`.
 - `cordis_inspect` (Host) `Config.listConfigs` `{ name: '@local/dsh-kgv' }` →
-  the `include:kgv` entry.
-- `cordis_inspect` (Host) `Service.listService` `{ service: 'plaza' }` → the
-  Plaza service contract.
-- The kgv data view is not a slot: it registers into `plazaClient`, so verify
-  it by opening Plaza in the browser (the Host `listProviders` route
-  `GET /api/plaza` lists `kgv` once the provider is active).
-- Storage unit on disk: `$DSH_HOME/storages/plaza.json` (owned by Plaza).
+  the `include:kgv` entry (its `status` is `absent` because the plugin declares
+  no Config schema — this is normal).
+- The kgv data view is not a slot: it registers into `plazaClient`, so verify by
+  opening Plaza (the Host `GET /api/plaza` lists `kgv` once the provider is
+  active; provider metadata persists in `$DSH_HOME/storages/plaza.json`).
 - CDN probes (should be `200`, `access-control-allow-origin: *`):
   - `https://cdn.jsdelivr.net/npm/sigma@3.0.0/+esm`
   - `https://cdn.jsdelivr.net/npm/graphology@0.25.4/+esm`
@@ -96,4 +129,3 @@ rebuilds while the dev watcher runs).
   - `https://cdn.jsdelivr.net/npm/n3@2.13.12/+esm`
 - Demo data probe:
   `https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3`
-  → `200`, `text/plain`, `access-control-allow-origin: *`.

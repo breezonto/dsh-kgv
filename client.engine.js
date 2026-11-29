@@ -1,0 +1,335 @@
+/**
+ * dsh-kgv — `client.engine.js` (package-local chunk).
+ *
+ * Visual representation and rendering: the sigma.js adapter behind the
+ * portable `KnowledgeGraphEngine` seam. Rendering primitives are factored out
+ * as pure functions (`buildGraphology`, `layoutGraph`) so the layout/build
+ * logic is unit-testable without a browser, while `createSigmaEngine` adds the
+ * WebGL/canvas lifecycle (hover/click highlighting, resize, camera).
+ *
+ * sigma@3.0.0 bundles only the `circle` node program and the `arrow` + `line`
+ * edge programs, so this adapter never relies on other node/edge types.
+ */
+
+window.__ModuleLoader__.load({
+  id: '@local/dsh-kgv',
+  chunk: 'client.engine.js',
+  factory(require) {
+    // ---------------------------------------------------------------------
+    // Theme helpers
+    // ---------------------------------------------------------------------
+    function readToken(name, fallback) {
+      try {
+        // DSH theme tokens live on `body` (and `body[data-ds-dark-theme]`).
+        const root = (typeof document !== 'undefined' && document.body) || undefined
+        if (root === undefined) return fallback
+        const value = window.getComputedStyle(root).getPropertyValue(name).trim()
+        return value || fallback
+      } catch (error) {
+        return fallback
+      }
+    }
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value))
+    }
+
+    function palette() {
+      return {
+        label: readToken('--dsw-alias-label-primary', '#171717'),
+        muted: readToken('--dsw-alias-label-secondary', '#737373'),
+        class: readToken('--dsw-alias-state-success-primary', '#16a34a'),
+        resource: readToken('--dsw-alias-brand-primary', '#247bbf'),
+        blank: readToken('--dsw-alias-state-warn-primary', '#d97706'),
+        ghost: readToken('--dsw-alias-state-idle-primary', '#9ca3af'),
+        edge: readToken('--dsw-alias-label-secondary', '#737373'),
+        aggregate: readToken('--dsw-alias-brand-primary', '#247bbf'),
+        hierarchy: readToken('--dsw-alias-label-secondary', '#737373'),
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Pure rendering primitives (testable without a browser)
+    // ---------------------------------------------------------------------
+    function nodeAttrs(node, degree, c) {
+      let size
+      let color
+      if (node.kind === 'class') {
+        size = clamp(12 + Math.sqrt(node.memberCount || 0) * 2, 13, 26)
+        color = c.class
+      } else if (node.kind === 'ghost') {
+        size = 6
+        color = c.ghost
+      } else if (node.kind === 'blank') {
+        size = clamp(6 + Math.sqrt(degree) * 1.5, 6, 14)
+        color = c.blank
+      } else {
+        size = clamp(7 + Math.sqrt(degree) * 2, 7, 18)
+        color = c.resource
+      }
+      if (node.context) size = Math.min(size, 13)
+      if (node.isFocus) size = Math.min(30, size * 1.35)
+      return { label: node.label, kind: node.kind, size, color, pillColor: color, type: 'circle' }
+    }
+
+    function edgeAttrs(edge, c) {
+      if (edge.kind === 'aggregate') {
+        return { label: edge.label, color: c.aggregate, size: clamp(1 + (edge.count || 0) * 0.4, 2, 6), type: 'line' }
+      }
+      if (edge.kind === 'hierarchy') {
+        return { label: edge.label, color: c.hierarchy, size: 1.2, type: 'line' }
+      }
+      if (edge.kind === 'type') {
+        return { label: '', color: c.ghost, size: 0.8, type: 'line' }
+      }
+      return { label: edge.label, color: c.edge, size: 1.5, type: 'arrow' }
+    }
+
+    /** Build a graphology `MultiDirectedGraph` from a semantic render view. */
+    function buildGraphology(view, deps, c) {
+      const g = new deps.MultiDirectedGraph()
+      const degree = new Map()
+      for (const e of view.edges) {
+        degree.set(e.source, (degree.get(e.source) || 0) + 1)
+        degree.set(e.target, (degree.get(e.target) || 0) + 1)
+      }
+      for (const node of view.nodes) {
+        g.addNode(node.id, nodeAttrs(node, degree.get(node.id) || 0, c))
+      }
+      for (const e of view.edges) {
+        if (!g.hasNode(e.source) || !g.hasNode(e.target)) continue
+        g.addEdgeWithKey(e.id, e.source, e.target, edgeAttrs(e, c))
+      }
+      return g
+    }
+
+    function seedCircular(g) {
+      const order = g.order || 0
+      const radius = Math.max(24, Math.sqrt(order) * 16)
+      let i = 0
+      g.forEachNode((node) => {
+        const angle = (i / Math.max(1, order)) * Math.PI * 2
+        g.setNodeAttribute(node, 'x', Math.cos(angle) * radius)
+        g.setNodeAttribute(node, 'y', Math.sin(angle) * radius)
+        i += 1
+      })
+    }
+
+    function positionsValid(g) {
+      let valid = true
+      g.forEachNode((node, attrs) => {
+        if (!Number.isFinite(attrs.x) || !Number.isFinite(attrs.y)) valid = false
+      })
+      return valid
+    }
+
+    /** Seed a circular layout, then refine with forceAtlas2 (fallback to circular). */
+    function layoutGraph(g, deps, options = {}) {
+      seedCircular(g)
+      try {
+        deps.forceAtlas2.assign(g, {
+          iterations: options.iterations ?? 150,
+          settings: options.settings ?? { gravity: 1, scalingRatio: 10, slowDown: 1, strongGravityMode: true, barnesHutOptimize: false },
+        })
+        if (!positionsValid(g)) seedCircular(g)
+      } catch (error) {
+        console.warn('dsh-kgv: forceAtlas2 layout failed, keeping circular layout', error)
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // sigma.js engine (browser lifecycle)
+    // ---------------------------------------------------------------------
+    function createSigmaEngine(container, handlers = {}, options = {}) {
+      const loadDeps = options.loadDeps
+      let sigma = null
+      let graph = null
+      let deps = null
+      let depsLoading = null
+      let hovered = null
+      let pinned = null
+      let disposed = false
+      let renderSeq = 0
+      let resizeObserver = null
+
+      function ensureDeps() {
+        if (typeof loadDeps !== 'function') return Promise.reject(new Error('dsh-kgv: engine has no dependency loader'))
+        if (depsLoading === null) {
+          depsLoading = Promise.resolve()
+            .then(loadDeps)
+            .then((loaded) => { deps = loaded; return loaded })
+            .catch((error) => { depsLoading = null; throw error })
+        }
+        return depsLoading
+      }
+
+      // Fill the hovered label's pill with the node's own color and keep the
+      // label name white (sigma's default hard-codes a white pill).
+      function drawNodeHover(context, node, settings) {
+        const labelSize = settings.labelSize ?? 14
+        const labelFont = settings.labelFont ?? 'Arial'
+        const labelWeight = settings.labelWeight ?? 'normal'
+        context.font = `${labelWeight} ${labelSize}px ${labelFont}`
+        context.fillStyle = typeof node.pillColor === 'string' && node.pillColor !== ''
+          ? node.pillColor
+          : (typeof node.color === 'string' ? node.color : '#247bbf')
+        context.shadowOffsetX = 0
+        context.shadowOffsetY = 0
+        context.shadowBlur = 8
+        context.shadowColor = '#000'
+
+        const pad = 2
+        if (typeof node.label === 'string') {
+          const textWidth = context.measureText(node.label).width
+          const pillWidth = Math.round(textWidth + 5)
+          const pillHeight = Math.round(labelSize + 2 * pad)
+          const radius = Math.max(node.size, labelSize / 2) + pad
+          const angle = Math.asin(pillHeight / 2 / radius)
+          const offset = Math.sqrt(Math.abs(Math.pow(radius, 2) - Math.pow(pillHeight / 2, 2)))
+          context.beginPath()
+          context.moveTo(node.x + offset, node.y + pillHeight / 2)
+          context.lineTo(node.x + radius + pillWidth, node.y + pillHeight / 2)
+          context.lineTo(node.x + radius + pillWidth, node.y - pillHeight / 2)
+          context.lineTo(node.x + offset, node.y - pillHeight / 2)
+          context.arc(node.x, node.y, radius, angle, -angle)
+          context.closePath()
+          context.fill()
+        } else {
+          context.beginPath()
+          context.arc(node.x, node.y, node.size + pad, 0, Math.PI * 2)
+          context.closePath()
+          context.fill()
+        }
+
+        context.shadowOffsetX = 0
+        context.shadowOffsetY = 0
+        context.shadowBlur = 0
+        if (node.label) {
+          context.fillStyle = '#ffffff'
+          context.fillText(node.label, node.x + node.size + 3, node.y + labelSize / 3)
+        }
+      }
+
+      function focusNode() {
+        return hovered !== null ? hovered : pinned
+      }
+
+      function applyHighlight() {
+        if (sigma === null || graph === null) return
+        try {
+          const focused = focusNode()
+          if (focused === null) {
+            sigma.setSetting('nodeReducer', null)
+            sigma.setSetting('edgeReducer', null)
+          } else {
+            const c = palette()
+            sigma.setSetting('nodeReducer', (node, data) => {
+              if (node === focused) return { ...data, zIndex: 20, size: Math.min(30, (data.size || 6) * 1.3) }
+              if (graph.hasEdge(focused, node) || graph.hasEdge(node, focused)) return { ...data, zIndex: 10, size: Math.max(5, (data.size || 6) * 1.1) }
+              return { ...data, color: c.muted, label: '', size: Math.max(2, (data.size || 6) * 0.55) }
+            })
+            sigma.setSetting('edgeReducer', (edge, data) => {
+              const ext = graph.extremities(edge)
+              if (ext[0] === focused || ext[1] === focused) return { ...data, size: Math.max(1.5, (data.size || 1.5) * 1.5) }
+              return { ...data, color: c.muted, size: 0.5, label: '' }
+            })
+          }
+          sigma.refresh()
+        } catch (error) {
+          console.warn('dsh-kgv: highlight failed', error)
+        }
+      }
+
+      function settings() {
+        const c = palette()
+        return {
+          defaultNodeType: 'circle',
+          defaultEdgeType: 'arrow',
+          defaultDrawNodeHover: drawNodeHover,
+          renderLabels: true,
+          renderEdgeLabels: true,
+          labelColor: { color: c.label },
+          labelSize: 13,
+          labelWeight: 'bold',
+          edgeLabelColor: { color: c.label },
+          edgeLabelSize: 11,
+          edgeLabelWeight: 'bold',
+          minEdgeThickness: 1,
+          minCameraRatio: 0.2,
+          maxCameraRatio: 6,
+          enableEdgeEvents: false,
+        }
+      }
+
+      function bindEvents() {
+        sigma.on('enterNode', ({ node }) => { hovered = node; applyHighlight(); if (handlers.onNodeHover) handlers.onNodeHover(node) })
+        sigma.on('leaveNode', () => { hovered = null; applyHighlight() })
+        sigma.on('clickNode', ({ node }) => {
+          pinned = pinned === node ? null : node
+          applyHighlight()
+          if (handlers.onNodeClick) handlers.onNodeClick(pinned)
+        })
+        sigma.on('clickStage', () => { pinned = null; applyHighlight(); if (handlers.onStageClick) handlers.onStageClick() })
+      }
+
+      function fit() {
+        if (sigma === null) return
+        try {
+          sigma.getCamera().animatedReset({ duration: 350 })
+        } catch (error) {
+          try { sigma.refresh() } catch (error2) { /* noop */ }
+        }
+      }
+
+      function observeResize() {
+        if (typeof window.ResizeObserver !== 'function' || container === null) return
+        if (resizeObserver === null) {
+          resizeObserver = new window.ResizeObserver(() => {
+            if (sigma === null) return
+            try { sigma.resize(); sigma.refresh() } catch (error) { /* noop */ }
+          })
+        }
+        resizeObserver.observe(container)
+      }
+
+      async function render(view) {
+        const seq = ++renderSeq
+        await ensureDeps()
+        if (disposed || seq !== renderSeq) return
+        if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
+        graph = buildGraphology(view, deps, palette())
+        layoutGraph(graph, deps)
+        sigma = new deps.Sigma(graph, container, settings())
+        bindEvents()
+        observeResize()
+        fit()
+      }
+
+      function destroy() {
+        disposed = true
+        if (resizeObserver !== null) { try { resizeObserver.disconnect() } catch (error) { /* noop */ } resizeObserver = null }
+        if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
+        graph = null
+        hovered = null
+        pinned = null
+      }
+
+      return { render, fit, destroy }
+    }
+
+    const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }
+
+    return {
+      readToken,
+      palette,
+      nodeAttrs,
+      edgeAttrs,
+      buildGraphology,
+      seedCircular,
+      positionsValid,
+      layoutGraph,
+      createSigmaEngine,
+      KG_ENGINE_REGISTRY,
+    }
+  },
+})
