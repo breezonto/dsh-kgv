@@ -22,7 +22,7 @@ const forceAtlas2 = fa2mod.default ?? fa2mod
 
 const kg = rdf.buildKnowledgeGraph(universityQuads())
 const ontology = ontologyMod.buildOntology(kg)
-const view = semantic.selectView(kg, ontology, { level: 'overview', focusId: null, expandedIds: [], filter: {} })
+const view = semantic.selectView(kg, ontology, { level: 'overview', focusId: null, maxHops: 2, filter: {} })
 const palette = engine.palette() // falls back to defaults without a DOM
 
 test('buildGraphology maps the semantic view onto graphology', () => {

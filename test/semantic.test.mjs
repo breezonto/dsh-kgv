@@ -1,7 +1,7 @@
 /**
  * dsh-kgv — semantic LOD layer unit tests (client.semantic.js).
  *
- * Verifies overview summarization, class/entity focus views, progressive
+ * Verifies overview summarization, class/entity focus views, multi-hop
  * expansion, filtering, navigation, and the render cap.
  */
 import test from 'node:test'
@@ -18,7 +18,7 @@ const { ex, rdf: rdfNs, owl } = NS
 const kg = rdf.buildKnowledgeGraph(universityQuads())
 const ontology = ontologyMod.buildOntology(kg)
 
-const OVERVIEW = { level: 'overview', focusId: null, expandedIds: [], filter: {} }
+const OVERVIEW = { level: 'overview', focusId: null, maxHops: 2, filter: {} }
 
 test('overview aggregates instances into classes and hierarchy edges', () => {
   const view = semantic.selectView(kg, ontology, OVERVIEW)
@@ -68,52 +68,61 @@ test('class view shows focus class, instances, intra edges, and boundary classes
   assert.equal(aggregates[0].target, `${ex}Course`)
 })
 
-test('entity view shows focus + ghost neighbours + type context', () => {
-  const view = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice` })
+test('entity view (maxHops=1) shows 1-hop neighbours + ghost frontier', () => {
+  const view = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice`, maxHops: 1 })
   assert.equal(view.meta.level, 'entity')
 
   const ids = new Set(view.nodes.map((n) => n.id))
   assert.ok(ids.has(`${ex}alice`))
-  assert.ok(ids.has(`${ex}bob`)) // ghost neighbour
-  assert.ok(ids.has(`${ex}Student`)) // class context (rdf:type)
+  assert.ok(ids.has(`${ex}bob`)) // 1-hop neighbour (shown)
+  assert.ok(ids.has(`${ex}cs101`)) // 2-hop → ghost frontier
+  assert.ok(ids.has(`${ex}Student`)) // class context
 
-  const ghost = view.nodes.find((n) => n.id === `${ex}bob`)
-  assert.equal(ghost.kind, 'ghost')
+  assert.equal(view.nodes.find((n) => n.id === `${ex}bob`).kind, 'resource')
+  assert.equal(view.nodes.find((n) => n.id === `${ex}cs101`).kind, 'ghost')
 
   const direct = view.edges.filter((e) => e.kind === 'direct')
-  assert.equal(direct.length, 1)
-  assert.equal(direct[0].label, 'uni:knows')
+  assert.equal(direct.length, 2)
+  assert.ok(direct.some((e) => e.label === 'uni:knows'))
 
-  const typeEdges = view.edges.filter((e) => e.kind === 'type')
-  assert.equal(typeEdges.length, 1)
+  assert.equal(view.edges.filter((e) => e.kind === 'type').length, 2)
 })
 
-test('advanceFocus navigates class → entity → expands ghosts', () => {
+test('entity view honors maxHops for multi-hop expansion', () => {
+  const view = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice`, maxHops: 2 })
+  const ids = new Set(view.nodes.map((n) => n.id))
+  assert.ok(ids.has(`${ex}cs101`)) // 2-hop neighbour now shown
+  assert.ok(ids.has(`${ex}carol`)) // 3-hop → ghost frontier
+  assert.equal(view.nodes.find((n) => n.id === `${ex}cs101`).kind, 'resource')
+  assert.equal(view.nodes.find((n) => n.id === `${ex}carol`).kind, 'ghost')
+})
+
+test('advanceFocus navigates class → entity → expands ghost (bumps hops)', () => {
   const classNode = { id: `${ex}Student`, kind: 'class' }
   assert.deepEqual(semantic.advanceFocus(kg, ontology, OVERVIEW, classNode), {
-    level: 'class', focusId: `${ex}Student`, expandedIds: [], filter: {},
+    level: 'class', focusId: `${ex}Student`, maxHops: 2, filter: {},
   })
 
   const entityNode = { id: `${ex}alice`, kind: 'resource' }
   assert.deepEqual(semantic.advanceFocus(kg, ontology, OVERVIEW, entityNode), {
-    level: 'entity', focusId: `${ex}alice`, expandedIds: [], filter: {},
+    level: 'entity', focusId: `${ex}alice`, maxHops: 2, filter: {},
   })
 
-  const state = { level: 'entity', focusId: `${ex}alice`, expandedIds: [], filter: {} }
+  const state = { level: 'entity', focusId: `${ex}alice`, maxHops: 1, filter: {} }
   const ghostNode = { id: `${ex}bob`, kind: 'ghost' }
   assert.deepEqual(semantic.advanceFocus(kg, ontology, state, ghostNode), {
-    level: 'entity', focusId: `${ex}alice`, expandedIds: [`${ex}bob`], filter: {},
+    level: 'entity', focusId: `${ex}alice`, maxHops: 2, filter: {},
   })
 })
 
 test('goUp moves entity → class → overview', () => {
-  const entity = { level: 'entity', focusId: `${ex}alice`, expandedIds: [], filter: {} }
+  const entity = { level: 'entity', focusId: `${ex}alice`, maxHops: 2, filter: {} }
   assert.deepEqual(semantic.goUp(kg, ontology, entity), {
-    level: 'class', focusId: `${ex}Student`, expandedIds: [], filter: {},
+    level: 'class', focusId: `${ex}Student`, maxHops: 2, filter: {},
   })
-  const cls = { level: 'class', focusId: `${ex}Student`, expandedIds: [], filter: {} }
+  const cls = { level: 'class', focusId: `${ex}Student`, maxHops: 2, filter: {} }
   assert.deepEqual(semantic.goUp(kg, ontology, cls), {
-    level: 'overview', focusId: null, expandedIds: [], filter: {},
+    level: 'overview', focusId: null, maxHops: 2, filter: {},
   })
 })
 
@@ -124,13 +133,13 @@ test('applyFilter narrows by class and by text', () => {
   assert.equal(byClass.nodes[0].id, `${ex}Student`)
   assert.equal(byClass.edges.length, 0)
 
-  const entity = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice` })
+  const entity = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice`, maxHops: 1 })
   const byText = semantic.applyFilter(entity, { classes: [], relations: [], text: 'ali' }, ontology)
   assert.deepEqual(byText.nodes.map((n) => n.id), [`${ex}alice`])
 })
 
 test('breadcrumb reflects the current LOD path', () => {
-  const crumbs = semantic.breadcrumb(kg, ontology, { level: 'entity', focusId: `${ex}alice`, expandedIds: [], filter: {} })
+  const crumbs = semantic.breadcrumb(kg, ontology, { level: 'entity', focusId: `${ex}alice`, maxHops: 2, filter: {} })
   assert.equal(crumbs.length, 3)
   assert.equal(crumbs[0].level, 'overview')
   assert.equal(crumbs[1].level, 'class')

@@ -35,7 +35,7 @@ test('timbl-card → ontology → LOD → layout (end-to-end)', async (t) => {
   assert.ok(ontology.stats.classCount > 0, 'timbl-card should yield FOAF classes')
   assert.ok([...ontology.classIds].some((id) => id.endsWith('foaf/0.1/Person')), 'foaf:Person should be a detected class')
 
-  const view = semantic.selectView(kg, ontology, { level: 'overview', focusId: null, expandedIds: [], filter: {} })
+  const view = semantic.selectView(kg, ontology, { level: 'overview', focusId: null, maxHops: 2, filter: {} })
   assert.ok(view.nodes.length > 0)
 
   const graphologyPkg = await import('graphology')
@@ -54,7 +54,7 @@ test('timbl-card → ontology → LOD → layout (end-to-end)', async (t) => {
 
   // Smoke the class-level drill on the first detected class.
   const firstClass = [...ontology.classIds][0]
-  const classView = semantic.selectView(kg, ontology, { level: 'class', focusId: firstClass, expandedIds: [], filter: {} })
+  const classView = semantic.selectView(kg, ontology, { level: 'class', focusId: firstClass, maxHops: 2, filter: {} })
   assert.equal(classView.meta.level, 'class')
   assert.ok(classView.nodes.some((n) => n.id === firstClass && n.isFocus === true))
 })

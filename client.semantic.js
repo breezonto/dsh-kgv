@@ -21,6 +21,8 @@ window.__ModuleLoader__.load({
     const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
     const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf'
     const DEFAULT_MAX_NODES = 400
+    const DEFAULT_HOPS = 2
+    const MAX_HOPS = 6
 
     // ---------------------------------------------------------------------
     // Helpers
@@ -250,22 +252,41 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     function entityView(kg, ontology, state, options) {
       const focus = state.focusId
-      const shown = new Set([focus])
-      for (const id of state.expandedIds ?? []) shown.add(id)
+      const maxHops = Math.max(1, Math.min(MAX_HOPS, state.maxHops ?? DEFAULT_HOPS))
 
-      // rdf:type edges are schema edges: they render as a `type` edge to a
-      // class node (handled below), not as object-relationship neighbours.
-      const isRelation = (raw) => raw.predicate !== RDF_TYPE
-
-      const ghosts = new Set()
-      const visible = new Set(shown)
-      for (const raw of kg.edges ?? []) {
-        if (!isRelation(raw)) continue
-        const s = shown.has(raw.source)
-        const t = shown.has(raw.target)
-        if (s && !t) { ghosts.add(raw.target); visible.add(raw.target) }
-        else if (t && !s) { ghosts.add(raw.source); visible.add(raw.source) }
+      // Adjacency over object-relationship edges (rdf:type is a schema edge,
+      // rendered as a type edge to a class node, not traversed).
+      const adjacency = new Map()
+      const addNeighbour = (a, b) => {
+        if (!adjacency.has(a)) adjacency.set(a, new Set())
+        adjacency.get(a).add(b)
       }
+      for (const raw of kg.edges ?? []) {
+        if (raw.predicate === RDF_TYPE) continue
+        addNeighbour(raw.source, raw.target)
+        addNeighbour(raw.target, raw.source)
+      }
+
+      // Breadth-first expansion out to `maxHops`.
+      const dist = new Map([[focus, 0]])
+      const queue = [focus]
+      while (queue.length > 0) {
+        const current = queue.shift()
+        const d = dist.get(current)
+        if (d >= maxHops) continue
+        for (const nb of adjacency.get(current) ?? []) {
+          if (!dist.has(nb)) { dist.set(nb, d + 1); queue.push(nb) }
+        }
+      }
+      const shown = new Set()
+      const ghosts = new Set()
+      for (const [id, d] of dist) if (d <= maxHops) shown.add(id)
+      for (const [id, d] of dist) {
+        if (d !== maxHops) continue
+        for (const nb of adjacency.get(id) ?? []) if (!dist.has(nb)) ghosts.add(nb)
+      }
+      const visible = new Set(shown)
+      for (const g of ghosts) visible.add(g)
 
       const nodes = new Map()
       for (const id of shown) nodes.set(id, entityNode(ontology, id, { isFocus: id === focus }))
@@ -273,7 +294,7 @@ window.__ModuleLoader__.load({
 
       const edges = []
       for (const raw of kg.edges ?? []) {
-        if (!isRelation(raw)) continue
+        if (raw.predicate === RDF_TYPE) continue
         const s = shown.has(raw.source)
         const t = shown.has(raw.target)
         if ((s || t) && visible.has(raw.source) && visible.has(raw.target)) edges.push(directEdge(raw))
@@ -347,9 +368,9 @@ window.__ModuleLoader__.load({
     function advanceFocus(kg, ontology, state, node) {
       if (node === null || node === undefined) return state
       const filter = state.filter ?? {}
-      if (node.kind === 'class') return { level: 'class', focusId: node.id, expandedIds: [], filter }
-      if (node.kind === 'ghost') return { ...state, expandedIds: [...(state.expandedIds ?? []), node.id] }
-      if (node.kind === 'resource' || node.kind === 'blank') return { level: 'entity', focusId: node.id, expandedIds: [], filter }
+      if (node.kind === 'class') return { level: 'class', focusId: node.id, maxHops: DEFAULT_HOPS, filter }
+      if (node.kind === 'ghost') return { ...state, maxHops: Math.min(MAX_HOPS, (state.maxHops ?? DEFAULT_HOPS) + 1) }
+      if (node.kind === 'resource' || node.kind === 'blank') return { level: 'entity', focusId: node.id, maxHops: DEFAULT_HOPS, filter }
       return state
     }
 
@@ -358,10 +379,10 @@ window.__ModuleLoader__.load({
       const filter = state.filter ?? {}
       if (state.level === 'entity') {
         const cls = ontology.classOf.get(state.focusId)
-        if (cls !== undefined) return { level: 'class', focusId: cls, expandedIds: [], filter }
-        return { level: 'overview', focusId: null, expandedIds: [], filter }
+        if (cls !== undefined) return { level: 'class', focusId: cls, maxHops: DEFAULT_HOPS, filter }
+        return { level: 'overview', focusId: null, maxHops: DEFAULT_HOPS, filter }
       }
-      if (state.level === 'class') return { level: 'overview', focusId: null, expandedIds: [], filter }
+      if (state.level === 'class') return { level: 'overview', focusId: null, maxHops: DEFAULT_HOPS, filter }
       return state
     }
 
@@ -382,6 +403,8 @@ window.__ModuleLoader__.load({
 
     return {
       DEFAULT_MAX_NODES,
+      DEFAULT_HOPS,
+      MAX_HOPS,
       selectView,
       overviewView,
       classView,

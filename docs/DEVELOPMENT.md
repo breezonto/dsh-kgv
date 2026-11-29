@@ -69,9 +69,11 @@ package `files` and are not required by the Host half).
 2. First open auto-loads the FOAF card and shows an **overview** of classes
    (green) with hierarchy + aggregated edges, a breadcrumb, badge, and legend.
 3. Click a class → drills into its **instances** (blue) and boundary classes;
-   click an instance → focuses its **neighbourhood** (grey ghost neighbours).
-4. Click a ghost neighbour to expand it; use the breadcrumb / back button to
-   navigate up.
+   click an instance → focuses its **neighbourhood** (multi-hop, light edges on
+   the dark background).
+4. Set **Display → Max hops** in the editor to expand more/fewer relationship
+   hops; click a ghost neighbour to expand one more hop; use the breadcrumb /
+   back button to navigate up.
 5. In the editor: **Load example ontology** shows `Person`/`Student`/`Professor`
    hierarchy; the class tree focuses classes; filters narrow the canvas.
 6. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.

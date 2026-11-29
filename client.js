@@ -34,6 +34,8 @@ window.__ModuleLoader__.load({
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
 
     const MAX_RENDER_NODES = 500
+    const DEFAULT_HOPS = 2
+    const MAX_HOPS = 6
 
     function loadEngineDeps() {
       return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL)])
@@ -94,10 +96,14 @@ window.__ModuleLoader__.load({
       return typeof id === 'string' ? id : String(id ?? '')
     }
 
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value))
+    }
+
     // ---------------------------------------------------------------------
     // Per-tab store (visualization state management)
     // ---------------------------------------------------------------------
-    const DEFAULT_VIEW_STATE = () => ({ level: 'overview', focusId: null, expandedIds: [], filter: { classes: [], relations: [], text: '' } })
+    const DEFAULT_VIEW_STATE = () => ({ level: 'overview', focusId: null, maxHops: DEFAULT_HOPS, filter: { classes: [], relations: [], text: '' } })
 
     // Shared domain cache: parsing is the expensive part, dedupe it globally.
     const domainCache = new Map()
@@ -224,6 +230,9 @@ window.__ModuleLoader__.load({
       filterClass: 'Class',
       filterRelation: 'Relation',
       filterText: 'Search label',
+      displayLabel: 'Display',
+      maxHopsLabel: 'Max hops (entity focus)',
+      maxHopsHint: 'Relationship hops to expand from a focused entity.',
       allOption: 'All',
       exampleLoaded: 'Example ontology loaded (in-memory).',
       emptyFocus: 'No focus selected.',
@@ -268,7 +277,7 @@ window.__ModuleLoader__.load({
         padding: 4px 10px; border-radius: 8px; z-index: 2; }
       .dsw-kgv-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
       .dsw-kgv-legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-      .dsw-kgv-selected { position: absolute; top: 44px; right: 10px; max-width: 280px;
+      .dsw-kgv-selected { position: absolute; top: 44px; left: 10px; max-width: 280px;
         background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
         border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--dsw-alias-label-primary);
         z-index: 2; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
@@ -434,7 +443,7 @@ window.__ModuleLoader__.load({
           ...vs,
           level: crumb.level,
           focusId: crumb.id,
-          expandedIds: [],
+          maxHops: DEFAULT_HOPS,
         }))
       }
 
@@ -612,6 +621,12 @@ window.__ModuleLoader__.load({
 
       const setFilter = (partial) => store.setViewState((vs) => ({ ...vs, filter: { ...(vs.filter ?? {}), ...partial } }))
 
+      const setMaxHops = (value) => {
+        const parsed = Number.parseInt(value, 10)
+        const hops = Number.isFinite(parsed) ? clamp(parsed, 1, MAX_HOPS) : DEFAULT_HOPS
+        store.setViewState((vs) => ({ ...vs, maxHops: hops }))
+      }
+
       return h('div', null,
         styles,
         status === 'error' ? h('div', { className: 'dsw-kgv-hint' }, en.errorHint) : null,
@@ -650,7 +665,22 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dsw-kgv-hint' },
                       `${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount} · ${en.propertiesLabel}: ${ontology.stats.propertyCount}`),
                     h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.hierarchyLabel),
-                    h(ClassTree, { ontology, onFocus: (id) => store.setViewState({ level: 'class', focusId: id, expandedIds: [], filter: filter ?? {} }) })),
+                    h(ClassTree, { ontology, onFocus: (id) => store.setViewState({ level: 'class', focusId: id, maxHops: DEFAULT_HOPS, filter: filter ?? {} }) })),
+            )
+          : null,
+
+        kg !== null
+          ? h('div', { className: 'dsw-kgv-section' },
+              h('span', { className: 'dsw-kgv-label' }, en.displayLabel),
+              h('div', { className: 'dsw-kgv-field' },
+                h('label', { className: 'dsw-kgv-label' }, en.maxHopsLabel),
+                h('input', {
+                  type: 'number', min: 1, max: MAX_HOPS, step: 1,
+                  className: 'dsw-kgv-input',
+                  value: snapshot.viewState.maxHops ?? DEFAULT_HOPS,
+                  onChange: (event) => setMaxHops(event.target.value),
+                }),
+                h('div', { className: 'dsw-kgv-hint' }, en.maxHopsHint)),
             )
           : null,
 

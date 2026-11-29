@@ -36,15 +36,19 @@ window.__ModuleLoader__.load({
 
     function palette() {
       return {
-        label: readToken('--dsw-alias-label-primary', '#171717'),
-        muted: readToken('--dsw-alias-label-secondary', '#737373'),
-        class: readToken('--dsw-alias-state-success-primary', '#16a34a'),
-        resource: readToken('--dsw-alias-brand-primary', '#247bbf'),
-        blank: readToken('--dsw-alias-state-warn-primary', '#d97706'),
-        ghost: readToken('--dsw-alias-state-idle-primary', '#9ca3af'),
-        edge: readToken('--dsw-alias-label-secondary', '#737373'),
-        aggregate: readToken('--dsw-alias-brand-primary', '#247bbf'),
-        hierarchy: readToken('--dsw-alias-label-secondary', '#737373'),
+        // Text is hard-coded light: the user's background is deep dark gray, so
+        // labels and edges must stay high-contrast regardless of theme tokens.
+        label: '#e8edf5',
+        muted: '#94a3b8',
+        class: readToken('--dsw-alias-state-success-primary', '#4ade80'),
+        resource: readToken('--dsw-alias-brand-primary', '#3b82f6'),
+        blank: readToken('--dsw-alias-state-warn-primary', '#f59e0b'),
+        ghost: readToken('--dsw-alias-state-idle-primary', '#94a3b8'),
+        // Edge colors are hard-coded LIGHT so they read on the dark background.
+        edge: '#b9c4d6',
+        aggregate: '#7cc4ff',
+        hierarchy: '#a5b4cc',
+        typeEdge: '#8b9bb4',
       }
     }
 
@@ -74,15 +78,17 @@ window.__ModuleLoader__.load({
 
     function edgeAttrs(edge, c) {
       if (edge.kind === 'aggregate') {
-        return { label: edge.label, color: c.aggregate, size: clamp(1 + (edge.count || 0) * 0.4, 2, 6), type: 'line' }
+        // No label: multiple predicates between a class pair otherwise stack
+        // into an unreadable clump of overlapping text.
+        return { label: '', color: c.aggregate, size: clamp(1.5 + (edge.count || 0) * 0.4, 2.5, 6), type: 'line' }
       }
       if (edge.kind === 'hierarchy') {
-        return { label: edge.label, color: c.hierarchy, size: 1.2, type: 'line' }
+        return { label: '', color: c.hierarchy, size: 1.4, type: 'line' }
       }
       if (edge.kind === 'type') {
-        return { label: '', color: c.ghost, size: 0.8, type: 'line' }
+        return { label: '', color: c.typeEdge, size: 0.9, type: 'line' }
       }
-      return { label: edge.label, color: c.edge, size: 1.5, type: 'arrow' }
+      return { label: edge.label, color: c.edge, size: 1.6, type: 'arrow' }
     }
 
     /** Build a graphology `MultiDirectedGraph` from a semantic render view. */
@@ -254,7 +260,7 @@ window.__ModuleLoader__.load({
           edgeLabelColor: { color: c.label },
           edgeLabelSize: 11,
           edgeLabelWeight: 'bold',
-          minEdgeThickness: 1,
+          minEdgeThickness: 1.2,
           minCameraRatio: 0.2,
           maxCameraRatio: 6,
           enableEdgeEvents: false,

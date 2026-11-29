@@ -82,8 +82,10 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   - `class` — the focus class + direct super/sub classes + all (transitive)
     instances + type edges + intra-instance edges + boundary aggregate edges to
     neighbouring classes.
-  - `entity` — the focus entity + 1-hop ghost neighbours (expandable) + type
-    edges to their classes. `rdf:type` edges are schema edges, never neighbours.
+  - `entity` — the focus entity expanded breadth-first out to `state.maxHops`
+    hops (configurable 1–6 in the editor), with a ghost frontier at
+    `maxHops + 1` for further expansion; `rdf:type` edges are schema edges,
+    never traversed.
 - `advanceFocus` / `goUp` — click-to-drill navigation (class → entity, ghost →
   expand, back up one level).
 - `applyFilter` — class / relation / label filtering.
@@ -104,8 +106,13 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   other node/edge types. Classes are distinguished by size + the `(n)` count
   label; aggregate/hierarchy/type edges all use `line`; direct edges use
   `arrow`.
-- Theme colors are resolved to concrete values (`readToken`) because sigma's
-  renderers cannot read CSS custom properties.
+- **Light-on-dark styling** — edge colors and node/edge label text are
+  hard-coded light (`#b9c4d6` direct, `#7cc4ff` aggregate, `#a5b4cc` hierarchy,
+  `#8b9bb4` type, near-white labels) because the user's background is deep dark
+  gray. Aggregate/hierarchy/type edges render **no label** (parallel predicates
+  otherwise stack into an unreadable clump); only `direct` edges carry a label.
+- Theme colors for node *fills* are resolved to concrete values (`readToken`)
+  because sigma's renderers cannot read CSS custom properties.
 
 ### `client.js` — orchestration + presentation
 

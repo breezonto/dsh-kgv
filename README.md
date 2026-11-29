@@ -21,8 +21,9 @@ can be swapped without touching the React view.
     aggregated from instance edges (counted);
   - **Class** — one class, its instances, intra-instance edges, and boundary
     relationships to neighbouring classes (focus + context);
-  - **Entity** — one entity and its 1-hop neighbourhood, with progressive
-    expansion of ghost neighbours.
+  - **Entity** — one entity expanded breadth-first across a configurable number
+    of hops (default 2, set **Display → Max hops** in the editor), with a ghost
+    frontier for progressive expansion.
 - **Focus + context and filtering** — click to drill down, a breadcrumb to go
   back up, and class / relation / label filters.
 - **Coordinated views** — the graph canvas, a class-hierarchy tree, and an
