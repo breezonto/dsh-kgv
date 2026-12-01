@@ -84,10 +84,13 @@ package `files` and are not required by the Host half).
    pair's full relationship details). Click empty space to clear the selection.
 6. In the editor: **Load example ontology** shows `Person`/`Student`/`Professor`
    hierarchy; the class tree focuses classes; filters narrow the canvas.
-7. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
-8. **Extract corpora** shows the LLM-readable summary (now includes the
+7. In the editor's **Node colors / Link colors** palette, change a node or edge
+   kind's color (it updates the graph immediately and persists); **Reset**
+   restores the defaults.
+8. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
+9. **Extract corpora** shows the LLM-readable summary (now includes the
    ontology).
-9. Leave Plaza and re-enter — the source and summary reload from storage.
+10. Leave Plaza and re-enter — the source and summary reload from storage.
 
 ## Adding another graph engine
 

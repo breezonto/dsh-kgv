@@ -34,23 +34,61 @@ window.__ModuleLoader__.load({
       return Math.max(min, Math.min(max, value))
     }
 
-    function palette() {
+    // Default node-fill colors, kept fixed (not theme-derived) so nodes never
+    // degrade to invisible/white on any platform or theme. The user can override
+    // them through the editor's palette widget; `normalizeNodeColors` validates.
+    const DEFAULT_NODE_COLORS = {
+      class: '#4ade80',
+      resource: '#a855f7',
+      blank: '#f59e0b',
+      ghost: '#94a3b8',
+    }
+
+    function normalizeNodeColors(colors) {
+      const out = { ...DEFAULT_NODE_COLORS }
+      if (colors !== null && typeof colors === 'object') {
+        for (const key of Object.keys(DEFAULT_NODE_COLORS)) {
+          const value = colors[key]
+          if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) out[key] = value
+        }
+      }
+      return out
+    }
+
+    // Default link (edge) colors, kept fixed + light so they read on the dark
+    // background. Overridable via the editor's palette widget.
+    const DEFAULT_EDGE_COLORS = {
+      edge: '#b9c4d6',       // direct (relationship) edges
+      aggregate: '#7cc4ff',  // class↔class aggregated edges
+      hierarchy: '#a5b4cc',  // subClassOf edges
+      typeEdge: '#8b9bb4',   // rdf:type edges
+    }
+
+    function normalizeEdgeColors(colors) {
+      const out = { ...DEFAULT_EDGE_COLORS }
+      if (colors !== null && typeof colors === 'object') {
+        for (const key of Object.keys(DEFAULT_EDGE_COLORS)) {
+          const value = colors[key]
+          if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) out[key] = value
+        }
+      }
+      return out
+    }
+
+    function palette(nodeColors = DEFAULT_NODE_COLORS, edgeColors = DEFAULT_EDGE_COLORS) {
       return {
         // Text is hard-coded light: the user's background is deep dark gray, so
-        // labels and edges must stay high-contrast regardless of theme tokens.
+        // labels stay high-contrast regardless of theme tokens.
         label: '#e8edf5',
         muted: '#94a3b8',
-        class: readToken('--dsw-alias-state-success-primary', '#4ade80'),
-        // Entities are fixed purple so they never degrade to white (the brand
-        // token can resolve to white/transparent on macOS dark themes).
-        resource: '#a855f7',
-        blank: readToken('--dsw-alias-state-warn-primary', '#f59e0b'),
-        ghost: readToken('--dsw-alias-state-idle-primary', '#94a3b8'),
-        // Edge colors are hard-coded LIGHT so they read on the dark background.
-        edge: '#b9c4d6',
-        aggregate: '#7cc4ff',
-        hierarchy: '#a5b4cc',
-        typeEdge: '#8b9bb4',
+        class: nodeColors.class,
+        resource: nodeColors.resource,
+        blank: nodeColors.blank,
+        ghost: nodeColors.ghost,
+        edge: edgeColors.edge,
+        aggregate: edgeColors.aggregate,
+        hierarchy: edgeColors.hierarchy,
+        typeEdge: edgeColors.typeEdge,
       }
     }
 
@@ -162,6 +200,8 @@ window.__ModuleLoader__.load({
       let pinned = null
       let selection = new Set()
       let forcedNodes = new Set()
+      let nodeColors = normalizeNodeColors(options.colors)
+      let edgeColors = normalizeEdgeColors(options.edgeColors)
       let disposed = false
       let renderSeq = 0
       let resizeObserver = null
@@ -274,7 +314,7 @@ window.__ModuleLoader__.load({
       function applyHighlight() {
         if (sigma === null || graph === null) return
         try {
-          const c = palette()
+          const c = palette(nodeColors, edgeColors)
           const focused = focusNode()
           if (selection.size > 0) {
             // Multi-select mode: emphasize selected nodes and label the
@@ -289,7 +329,7 @@ window.__ModuleLoader__.load({
                 const count = data.count ?? 1
                 return {
                   ...data,
-                  color: c.aggregate,
+                  color: c.edge,
                   size: Math.max(2, (data.size || 1.5) * 1.5),
                   label: count > 1 ? `×${count}` : (data.relationLabel ?? ''),
                 }
@@ -326,8 +366,40 @@ window.__ModuleLoader__.load({
         applyHighlight()
       }
 
+      function setColors(colors) {
+        nodeColors = normalizeNodeColors(colors)
+        if (graph === null) return
+        const c = palette(nodeColors, edgeColors)
+        graph.forEachNode((node, attrs) => {
+          if (typeof attrs.kind !== 'string') return
+          let color = c.resource
+          if (attrs.kind === 'class') color = c.class
+          else if (attrs.kind === 'ghost') color = c.ghost
+          else if (attrs.kind === 'blank') color = c.blank
+          try {
+            graph.setNodeAttribute(node, 'color', color)
+            graph.setNodeAttribute(node, 'pillColor', color)
+          } catch (error) { /* noop */ }
+        })
+        applyHighlight()
+      }
+
+      function setEdgeColors(colors) {
+        edgeColors = normalizeEdgeColors(colors)
+        if (graph === null) return
+        const c = palette(nodeColors, edgeColors)
+        graph.forEachEdge((edge, attrs) => {
+          let color = c.edge
+          if (attrs.kind === 'aggregate') color = c.aggregate
+          else if (attrs.kind === 'hierarchy') color = c.hierarchy
+          else if (attrs.kind === 'type') color = c.typeEdge
+          try { graph.setEdgeAttribute(edge, 'color', color) } catch (error) { /* noop */ }
+        })
+        applyHighlight()
+      }
+
       function settings() {
-        const c = palette()
+        const c = palette(nodeColors, edgeColors)
         return {
           defaultNodeType: 'circle',
           defaultEdgeType: 'arrow',
@@ -396,7 +468,7 @@ window.__ModuleLoader__.load({
         await ensureDeps()
         if (disposed || seq !== renderSeq) return
         if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
-        graph = buildGraphology(view, deps, palette())
+        graph = buildGraphology(view, deps, palette(nodeColors, edgeColors))
         layoutGraph(graph, deps)
         forcedNodes = new Set()
         sigma = new deps.Sigma(graph, container, settings())
@@ -433,13 +505,17 @@ window.__ModuleLoader__.load({
         forcedNodes = new Set()
       }
 
-      return { render, fit, destroy, setSelection, capture }
+      return { render, fit, destroy, setSelection, setColors, setEdgeColors, capture }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }
 
     return {
       readToken,
+      DEFAULT_NODE_COLORS,
+      normalizeNodeColors,
+      DEFAULT_EDGE_COLORS,
+      normalizeEdgeColors,
       palette,
       nodeAttrs,
       edgeAttrs,

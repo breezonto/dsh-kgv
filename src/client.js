@@ -38,6 +38,47 @@ window.__ModuleLoader__.load({
     const DEFAULT_HOPS = 2
     const MAX_HOPS = 6
 
+    // Default node-fill colors (keep in sync with DEFAULT_NODE_COLORS in
+    // src/client.engine.js). The user can override these in the editor's
+    // "Node colors" palette and they persist in the Plaza record.
+    const DEFAULT_NODE_COLORS = {
+      class: '#4ade80',
+      resource: '#a855f7',
+      blank: '#f59e0b',
+      ghost: '#94a3b8',
+    }
+
+    function mergeNodeColors(override) {
+      const out = { ...DEFAULT_NODE_COLORS }
+      if (override !== null && typeof override === 'object') {
+        for (const key of Object.keys(DEFAULT_NODE_COLORS)) {
+          const value = override[key]
+          if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) out[key] = value
+        }
+      }
+      return out
+    }
+
+    // Default link (edge) colors (keep in sync with DEFAULT_EDGE_COLORS in
+    // src/client.engine.js). Overridable via the editor's palette widget.
+    const DEFAULT_EDGE_COLORS = {
+      edge: '#b9c4d6',
+      aggregate: '#7cc4ff',
+      hierarchy: '#a5b4cc',
+      typeEdge: '#8b9bb4',
+    }
+
+    function mergeEdgeColors(override) {
+      const out = { ...DEFAULT_EDGE_COLORS }
+      if (override !== null && typeof override === 'object') {
+        for (const key of Object.keys(DEFAULT_EDGE_COLORS)) {
+          const value = override[key]
+          if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) out[key] = value
+        }
+      }
+      return out
+    }
+
     function loadEngineDeps() {
       return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL), import(EXPORT_IMAGE_URL)])
         .then(([sigmaMod, graphMod, fa2Mod, exportMod]) => ({
@@ -208,6 +249,13 @@ window.__ModuleLoader__.load({
       clearSelection: 'Clear selection',
       selectionHint: 'Shift/Ctrl+click to select nodes · click empty space to clear',
       selectedCount: (n) => `${n} selected`,
+      nodeColorsLabel: 'Node colors',
+      edgeColorsLabel: 'Link colors',
+      edgeDirect: 'Relationship',
+      edgeAggregate: 'Aggregated link',
+      edgeHierarchy: 'Hierarchy',
+      edgeType: 'Type link',
+      resetColors: 'Reset',
       propsLabel: 'Properties',
       typeLabel: 'Type',
       sourceLabel: 'RDF source URL',
@@ -337,6 +385,18 @@ window.__ModuleLoader__.load({
       .dsw-kgv-tree-node { padding-left: 12px; }
       .dsw-kgv-inline-buttons { display: flex; gap: 8px; }
       .dsw-kgv-inline-buttons .dsw-kgv-button { flex: 1; }
+      .dsw-kgv-palette-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+      .dsw-kgv-palette-head .dsw-kgv-label { margin-bottom: 0; }
+      .dsw-kgv-reset { appearance: none; border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px;
+        line-height: 20px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+      .dsw-kgv-reset:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-palette-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+      .dsw-kgv-palette-name { flex: 1; font-size: 12px; color: var(--dsw-alias-label-primary); }
+      .dsw-kgv-color { appearance: none; -webkit-appearance: none; border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 6px; width: 40px; height: 22px; padding: 0; background: transparent; cursor: pointer; }
+      .dsw-kgv-color::-webkit-color-swatch-wrapper { padding: 0; }
+      .dsw-kgv-color::-webkit-color-swatch { border: none; border-radius: 4px; }
     `)
 
     // ---------------------------------------------------------------------
@@ -358,6 +418,12 @@ window.__ModuleLoader__.load({
       selectionRef.current = selection
 
       const data = record ?? {}
+      const nodeColors = mergeNodeColors(data.nodeColors)
+      const nodeColorsRef = React.useRef(nodeColors)
+      nodeColorsRef.current = nodeColors
+      const edgeColors = mergeEdgeColors(data.edgeColors)
+      const edgeColorsRef = React.useRef(edgeColors)
+      edgeColorsRef.current = edgeColors
 
       // Create the engine once (the engine seam is behind `loadEngineApi`).
       React.useEffect(() => {
@@ -367,7 +433,7 @@ window.__ModuleLoader__.load({
           const engine = engineApi.createSigmaEngine(hostRef.current, {
             onNodeClick: (id, opts) => clickRef.current(id, opts),
             onStageClick: () => stageRef.current(),
-          }, { loadDeps: loadEngineDeps })
+          }, { loadDeps: loadEngineDeps, colors: nodeColorsRef.current, edgeColors: edgeColorsRef.current })
           engineRef.current = engine
           setEngineReady(true)
           if (typeof registerCapture === 'function') registerCapture(() => engine.capture())
@@ -380,6 +446,18 @@ window.__ModuleLoader__.load({
           if (engine !== null) { try { engine.destroy() } catch (error) { /* noop */ } }
         }
       }, [])
+
+      // Apply persisted node-color overrides to the engine.
+      React.useEffect(() => {
+        const engine = engineRef.current
+        if (engine !== null) engine.setColors(nodeColors)
+      }, [data.nodeColors])
+
+      // Apply persisted edge-color overrides to the engine.
+      React.useEffect(() => {
+        const engine = engineRef.current
+        if (engine !== null) engine.setEdgeColors(edgeColors)
+      }, [data.edgeColors])
 
       // Load the source whenever the persisted record changes.
       React.useEffect(() => {
@@ -501,10 +579,10 @@ window.__ModuleLoader__.load({
         : null
 
       const palette = {
-        class: 'var(--dsw-alias-state-success-primary)',
-        resource: '#a855f7',
-        blank: 'var(--dsw-alias-state-warn-primary)',
-        ghost: 'var(--dsw-alias-state-idle-primary)',
+        class: nodeColors.class,
+        resource: nodeColors.resource,
+        blank: nodeColors.blank,
+        ghost: nodeColors.ghost,
       }
 
       return h('div', { className: 'dsw-kgv-canvas' },
@@ -682,8 +760,49 @@ window.__ModuleLoader__.load({
         store.setViewState((vs) => ({ ...vs, maxHops: hops }))
       }
 
+      const effectiveNodeColors = mergeNodeColors(data.nodeColors)
+      const setNodeColor = (key, value) => patch({ nodeColors: { ...(data.nodeColors ?? {}), [key]: value } })
+      const effectiveEdgeColors = mergeEdgeColors(data.edgeColors)
+      const setEdgeColor = (key, value) => patch({ edgeColors: { ...(data.edgeColors ?? {}), [key]: value } })
+      const resetColors = () => patch({ nodeColors: undefined, edgeColors: undefined })
+      const nodeColorFields = [
+        { key: 'class', label: en.legendClass },
+        { key: 'resource', label: en.legendResource },
+        { key: 'blank', label: en.legendBlank },
+        { key: 'ghost', label: en.legendGhost },
+      ]
+      const edgeColorFields = [
+        { key: 'edge', label: en.edgeDirect },
+        { key: 'aggregate', label: en.edgeAggregate },
+        { key: 'hierarchy', label: en.edgeHierarchy },
+        { key: 'typeEdge', label: en.edgeType },
+      ]
+
       return h('div', null,
         styles,
+        h('div', { className: 'dsw-kgv-section' },
+          h('div', { className: 'dsw-kgv-palette-head' },
+            h('span', { className: 'dsw-kgv-label' }, en.nodeColorsLabel),
+            h('button', { type: 'button', className: 'dsw-kgv-reset', onClick: resetColors }, en.resetColors)),
+          nodeColorFields.map((item) =>
+            h('div', { className: 'dsw-kgv-palette-row', key: item.key },
+              h('span', { className: 'dsw-kgv-palette-name' }, item.label),
+              h('input', {
+                type: 'color',
+                className: 'dsw-kgv-color',
+                value: effectiveNodeColors[item.key],
+                onChange: (event) => setNodeColor(item.key, event.target.value),
+              }))),
+          h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.edgeColorsLabel),
+          edgeColorFields.map((item) =>
+            h('div', { className: 'dsw-kgv-palette-row', key: item.key },
+              h('span', { className: 'dsw-kgv-palette-name' }, item.label),
+              h('input', {
+                type: 'color',
+                className: 'dsw-kgv-color',
+                value: effectiveEdgeColors[item.key],
+                onChange: (event) => setEdgeColor(item.key, event.target.value),
+              })))),
         status === 'error' ? h('div', { className: 'dsw-kgv-hint' }, en.errorHint) : null,
         typeof data.inline === 'string' && data.inline.trim() !== ''
           ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)

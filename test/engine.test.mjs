@@ -67,3 +67,21 @@ test('layoutGraph tolerates a missing forceAtlas2 by keeping the circular seed',
   })
   assert.equal(finite, true)
 })
+
+test('normalizeNodeColors merges valid overrides onto fixed defaults', () => {
+  assert.equal(engine.normalizeNodeColors().resource, '#a855f7')
+  const merged = engine.normalizeNodeColors({ resource: '#ff00ff', class: 'not-a-color', blank: '#123abc' })
+  assert.equal(merged.resource, '#ff00ff')
+  assert.equal(merged.blank, '#123abc')
+  assert.equal(merged.class, engine.DEFAULT_NODE_COLORS.class) // invalid → default
+  assert.equal(merged.ghost, engine.DEFAULT_NODE_COLORS.ghost)
+})
+
+test('normalizeEdgeColors merges valid overrides onto fixed defaults', () => {
+  assert.equal(engine.normalizeEdgeColors().edge, '#b9c4d6')
+  const merged = engine.normalizeEdgeColors({ edge: '#00ff00', aggregate: 'bad', typeEdge: '#112233' })
+  assert.equal(merged.edge, '#00ff00')
+  assert.equal(merged.typeEdge, '#112233')
+  assert.equal(merged.aggregate, engine.DEFAULT_EDGE_COLORS.aggregate) // invalid → default
+  assert.equal(merged.hierarchy, engine.DEFAULT_EDGE_COLORS.hierarchy)
+})
