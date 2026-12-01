@@ -114,7 +114,9 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 - **Light-on-dark styling** — edge colors and node/edge label text are
   hard-coded light (`#b9c4d6` direct, `#7cc4ff` aggregate, `#a5b4cc` hierarchy,
   `#8b9bb4` type, near-white labels) because the user's background is deep dark
-  gray. Aggregate/hierarchy/type edges render **no label** (parallel predicates
+  gray. Entity (instance) nodes are fixed **purple** (`#a855f7`) so they never
+  degrade to white on macOS dark themes where the brand token resolves poorly.
+  Aggregate/hierarchy/type edges render **no label** (parallel predicates
   otherwise stack into an unreadable clump); only `direct` edges carry a label.
 - **Label de-cluttering** — sigma's label grid is set to `labelGridCellSize:
   150`, so overlapping labels at the current zoom are reduced to at most one

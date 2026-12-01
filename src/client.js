@@ -502,7 +502,7 @@ window.__ModuleLoader__.load({
 
       const palette = {
         class: 'var(--dsw-alias-state-success-primary)',
-        resource: 'var(--dsw-alias-brand-primary)',
+        resource: '#a855f7',
         blank: 'var(--dsw-alias-state-warn-primary)',
         ghost: 'var(--dsw-alias-state-idle-primary)',
       }

@@ -41,7 +41,9 @@ window.__ModuleLoader__.load({
         label: '#e8edf5',
         muted: '#94a3b8',
         class: readToken('--dsw-alias-state-success-primary', '#4ade80'),
-        resource: readToken('--dsw-alias-brand-primary', '#3b82f6'),
+        // Entities are fixed purple so they never degrade to white (the brand
+        // token can resolve to white/transparent on macOS dark themes).
+        resource: '#a855f7',
         blank: readToken('--dsw-alias-state-warn-primary', '#f59e0b'),
         ghost: readToken('--dsw-alias-state-idle-primary', '#94a3b8'),
         // Edge colors are hard-coded LIGHT so they read on the dark background.
