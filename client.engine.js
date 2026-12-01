@@ -403,6 +403,18 @@ window.__ModuleLoader__.load({
         fit()
       }
 
+      /** Render the current view to a PNG data URL (via @sigma/export-image). */
+      async function capture() {
+        await ensureDeps()
+        if (sigma === null) throw new Error('dsh-kgv: no graph rendered')
+        if (typeof deps.drawOnCanvas !== 'function') throw new Error('dsh-kgv: image export is not available')
+        const width = container.clientWidth || 0
+        const height = container.clientHeight || 0
+        const options = width > 0 && height > 0 ? { width, height } : {}
+        const canvas = await deps.drawOnCanvas(sigma, options)
+        return canvas.toDataURL('image/png')
+      }
+
       function destroy() {
         disposed = true
         if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
@@ -419,7 +431,7 @@ window.__ModuleLoader__.load({
         forcedNodes = new Set()
       }
 
-      return { render, fit, destroy, setSelection }
+      return { render, fit, destroy, setSelection, capture }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }

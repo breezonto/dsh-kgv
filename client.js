@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
     const SIGMA_URL = 'https://cdn.jsdelivr.net/npm/sigma@3.0.0/+esm'
     const GRAPHOLOGY_URL = 'https://cdn.jsdelivr.net/npm/graphology@0.25.4/+esm'
     const FORCE_ATLAS2_URL = 'https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/+esm'
+    const EXPORT_IMAGE_URL = 'https://cdn.jsdelivr.net/npm/@sigma/export-image@3.0.0/+esm'
     // Mirrors DEFAULT_RDF_URL in client.rdf.js (kept here so the editor can
     // seed its URL field before the rdf chunk loads).
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
@@ -38,11 +39,12 @@ window.__ModuleLoader__.load({
     const MAX_HOPS = 6
 
     function loadEngineDeps() {
-      return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL)])
-        .then(([sigmaMod, graphMod, fa2Mod]) => ({
+      return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL), import(EXPORT_IMAGE_URL)])
+        .then(([sigmaMod, graphMod, fa2Mod, exportMod]) => ({
           Sigma: sigmaMod.default,
           MultiDirectedGraph: graphMod.MultiDirectedGraph,
           forceAtlas2: fa2Mod.default,
+          drawOnCanvas: exportMod.drawOnCanvas,
         }))
     }
 
@@ -340,7 +342,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     // Canvas
     // ---------------------------------------------------------------------
-    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId }) {
+    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, registerCapture }) {
       const store = getStore(providerId)
       const snapshot = useStore(store)
 
@@ -368,9 +370,11 @@ window.__ModuleLoader__.load({
           }, { loadDeps: loadEngineDeps })
           engineRef.current = engine
           setEngineReady(true)
+          if (typeof registerCapture === 'function') registerCapture(() => engine.capture())
         }).catch((error) => console.error('dsh-kgv: engine init failed', error))
         return () => {
           cancelled = true
+          if (typeof registerCapture === 'function') registerCapture(null)
           const engine = engineRef.current
           engineRef.current = null
           if (engine !== null) { try { engine.destroy() } catch (error) { /* noop */ } }
