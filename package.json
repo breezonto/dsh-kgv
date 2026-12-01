@@ -6,17 +6,17 @@
   "description": "Ontology-driven knowledge graph visualization and management for dsh-plaza. Loads RDF (Turtle, N3, N-Triples) from the web or in-memory, extracts an ontology (classes, hierarchy, properties), and renders semantic levels of detail (overview / class / entity) with sigma.js behind a portable engine interface.",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js",
+    "./client": "./src/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
-    "client.js",
-    "client.rdf.js",
-    "client.ontology.js",
-    "client.semantic.js",
-    "client.engine.js",
+    "src/client.js",
+    "src/client.rdf.js",
+    "src/client.ontology.js",
+    "src/client.semantic.js",
+    "src/client.engine.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

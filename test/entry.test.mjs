@@ -10,10 +10,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
-import { loadChunkRegistration, pluginRoot } from './harness/load-chunk.mjs'
+import { loadChunkRegistration, clientDir } from './harness/load-chunk.mjs'
 
 test('entry materializes and registers the kgv data view', () => {
-  const registration = loadChunkRegistration(join(pluginRoot(), 'client.js'))
+  const registration = loadChunkRegistration(join(clientDir(), 'client.js'))
   assert.equal(registration.id, '@local/dsh-kgv')
   assert.equal(registration.chunk, undefined) // the entry, not a chunk
 

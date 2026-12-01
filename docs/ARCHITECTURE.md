@@ -5,7 +5,10 @@
 dsh-kgv is a **dependent bundle** of `dsh-plaza`. It contributes a data view on
 both sides, the same way `dsh-babylon` does. The browser half is split into
 **package-local chunks** (the DSH client module system's code-splitting
-mechanism) so each concern is a pure, unit-testable module.
+mechanism) so each concern is a pure, unit-testable module. The client-side
+sources live under `src/` (the host entry `index.js` stays at the package
+root); the chunk *registration names* below are `client.*.js`, which must sit
+next to the entry `src/client.js`.
 
 ```
 browser                                          Host process

@@ -44,11 +44,11 @@ The browser half is split into package-local chunks (loaded on demand through
 
 | Chunk | Responsibility |
 |---|---|
-| `client.rdf.js` | RDF parsing + raw `KnowledgeGraph` build (layer 1). |
-| `client.ontology.js` | Ontology extraction, classification, hierarchy (layer 2). |
-| `client.semantic.js` | Summarization + semantic LOD view selection + filtering (layer 3). |
-| `client.engine.js` | sigma.js renderer behind the `KnowledgeGraphEngine` seam (layer 4). |
-| `client.js` | Entry: per-tab store, React views, and registration. |
+| `src/client.rdf.js` | RDF parsing + raw `KnowledgeGraph` build (layer 1). |
+| `src/client.ontology.js` | Ontology extraction, classification, hierarchy (layer 2). |
+| `src/client.semantic.js` | Summarization + semantic LOD view selection + filtering (layer 3). |
+| `src/client.engine.js` | sigma.js renderer behind the `KnowledgeGraphEngine` seam (layer 4). |
+| `src/client.js` | Entry: per-tab store, React views, and registration. |
 
 The two seams from v1 are preserved:
 

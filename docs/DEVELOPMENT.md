@@ -14,11 +14,11 @@
 | File | Purpose |
 |---|---|
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora). |
-| `client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
-| `client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
-| `client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
-| `client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
-| `client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
+| `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
+| `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
+| `src/client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
+| `src/client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
 | `cordis.patch.yml` | Loader patch that inserts the `kgv` row. |
 | `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` + chunk files + `engines.dsh`). |
 | `locale/*.json` | Display metadata. |
@@ -38,13 +38,13 @@
 1. Edit any file above.
 2. Re-compose: `plugin_manager` `set_plugin` `target: 'include:kgv'`,
    `enabled: true`. (`application: applied` is the authoritative signal. To
-   force the client bundle re-read when only `client.js`/chunks changed, toggle
+   force the client bundle re-read when only `src/client.js`/chunks changed, toggle
    `enabled: false` then `true`.)
 3. **Important:** package-local chunks are cache-busted by the *entry* rev
-   (`client.js`), not their own mtime. If you only change a `client.*.js`
-   chunk, also touch `client.js` (e.g. edit a comment) so the entry rev bumps
-   and the browser refetches the changed chunk — otherwise it keeps serving the
-   old cached chunk and the change appears to "do nothing".
+   (`src/client.js`), not their own mtime. If you only change a `client.*.js`
+   chunk, also touch `src/client.js` (e.g. edit a comment) so the entry rev
+   bumps and the browser refetches the changed chunk — otherwise it keeps
+   serving the old cached chunk and the change appears to "do nothing".
 4. Hard-refresh the page, open **Plaza** → **Knowledge Graph**, and watch the
    browser console (`F12 → Console`) for `dsh-kgv:` log/error lines.
 
@@ -91,7 +91,7 @@ package `files` and are not required by the Host half).
 
 ## Adding another graph engine
 
-1. In `client.engine.js` (or a new `client.<name>.js` chunk), implement
+1. In `src/client.engine.js` (or a new `client.<name>.js` chunk), implement
    `render(view)` / `fit()` / `destroy()`.
 2. Register it in `KG_ENGINE_REGISTRY`.
 3. Point the canvas's `loadEngineApi` at the new adapter. No other component
@@ -105,7 +105,7 @@ package `files` and are not required by the Host half).
 
 ## Adding another semantic level
 
-1. Add a `state.level` branch in `client.semantic.js` `selectView`, returning a
+1. Add a `state.level` branch in `src/client.semantic.js` `selectView`, returning a
    `RenderView` (`nodes` with `kind`, `edges` with `kind`).
 2. Wire navigation in `advanceFocus` / `goUp` and the canvas handlers.
 
@@ -113,9 +113,9 @@ package `files` and are not required by the Host half).
 
 - Each chunk is a single `window.__ModuleLoader__.load({ id, chunk, factory })`
   script. Pure chunks never call `require` or dynamic `import()` — inject
-  loaders from `client.js` (browser) or the test harness (Node).
+  loaders from `src/client.js` (browser) or the test harness (Node).
 - Only `require('react')` is baseline; libraries load via dynamic `import()` of
-  pinned CDN URLs (in `client.js` only).
+  pinned CDN URLs (in `src/client.js` only).
 - Register resources inside `apply` via `ctx.effect(...)` and return disposers.
 - Build markup with `React.createElement` (no JSX) and theme tokens
   (`var(--dsw-alias-*)`). Dispose the engine in effect cleanup.

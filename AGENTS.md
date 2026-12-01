@@ -46,11 +46,11 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 | File | Purpose |
 |---|---|
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora). |
-| `client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
-| `client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
-| `client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
-| `client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
-| `client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
+| `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
+| `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
+| `src/client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
+| `src/client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
 | `cordis.patch.yml` | Loader patch that inserts the `kgv` row. |
 | `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` + chunk files + `engines.dsh`). |
 | `locale/*.json` | Display metadata (`meta.title` / `meta.description`). |
@@ -61,13 +61,13 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 ## Extension cheatsheet
 
 - **Change the demo data:** edit `DEFAULT_RDF_URL` / `EXAMPLE_ONTOLOGY_TTL` in
-  `client.rdf.js`.
-- **Add a graph engine:** implement `render/fit/destroy` in `client.engine.js`,
+  `src/client.rdf.js`.
+- **Add a graph engine:** implement `render/fit/destroy` in `src/client.engine.js`,
   register it in `KG_ENGINE_REGISTRY`, and select it in the canvas.
 - **Add an RDF parser:** implement `parse(text, { format, baseIRI })`, register
   it in `createRdfParsers`, and route the store's `load`.
 - **Add a semantic level:** add a `state.level` branch in
-  `client.semantic.js` `selectView`.
+  `src/client.semantic.js` `selectView`.
 - **After any change:** `plugin_manager` `set_plugin` with
   `target: 'include:kgv'`, `enabled: true` to recompose (toggle `false` then
   `true` to force a client-bundle re-read), then hard-refresh and open

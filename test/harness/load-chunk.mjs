@@ -17,6 +17,8 @@ import { join } from 'node:path'
 
 // harness lives at <plugin>/test/harness/, so the plugin root is two levels up.
 const PLUGIN_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+// Client-side sources live under src/.
+const CLIENT_DIR = join(PLUGIN_ROOT, 'src')
 
 /** Evaluate a chunk file and return its registration `{ id, chunk, factory }`. */
 export function loadChunkRegistration(filePath) {
@@ -59,11 +61,15 @@ export function materializeChunk(filePath) {
   return exports
 }
 
-/** Convenience: materialize a chunk by its file name in the plugin root. */
+/** Convenience: materialize a chunk by its file name under `src/`. */
 export function loadModule(fileName) {
-  return materializeChunk(join(PLUGIN_ROOT, fileName))
+  return materializeChunk(join(CLIENT_DIR, fileName))
 }
 
 export function pluginRoot() {
   return PLUGIN_ROOT
+}
+
+export function clientDir() {
+  return CLIENT_DIR
 }
