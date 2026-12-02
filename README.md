@@ -1,6 +1,6 @@
 # dsh-kgv
 
-![The Example of Knowledge Graph View](./assets/main-figure.png)
+![The Example of Knowledge Graph View](./assets/main-figure-1.png)
 
 Ontology-driven knowledge-graph visualization and management for
 [dsh-plaza](../dsh-plaza/README.md).
