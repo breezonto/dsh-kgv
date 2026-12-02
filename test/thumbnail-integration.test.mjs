@@ -45,6 +45,8 @@ test('agent tool pipeline: timbl-card node + real image (skips offline)', async 
     assert.equal(result.ok, true)
     assert.ok(result.src.startsWith('/api/kgv-thumbnails/file?'), 'src should point at the cached file URL')
     assert.ok(result.cachedPath.endsWith('.jpeg'), 'image file should be cached to the directory')
+    assert.equal(result.dir, dir, 'tool should report the directory it used')
+    assert.equal(record.thumbnailDir, dir, 'directory should be persisted back to the record')
     assert.equal(record.nodeThumbnails['https://www.w3.org/People/Berners-Lee/card#i'].src, result.src)
     assert.equal(record.nodeThumbnails['https://www.w3.org/People/Berners-Lee/card#i'].offsetY, -4)
   } finally {

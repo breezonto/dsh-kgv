@@ -34,15 +34,14 @@ window.__ModuleLoader__.load({
     // seed its URL field before the rdf chunk loads).
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
 
-    // Demo thumbnails for the default dataset (Tim Berners-Lee's FOAF card).
-    // These render automatically so the demo graph is immediately recognizable;
-    // a user- or agent-specified thumbnail for the same node overrides them.
-    const DEMO_THUMBNAILS = {
-      'https://www.w3.org/People/Berners-Lee/card#i': {
-        src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/4e/Sir_Tim_Berners-Lee_(cropped).jpg/330px-Sir_Tim_Berners-Lee_(cropped).jpg',
-        offsetX: 0,
-        offsetY: 0,
-      },
+    // Demo thumbnail for the built-in FOAF card (Tim Berners-Lee). It is no
+    // longer hard-coded as an always-on overlay: on first load it is downloaded,
+    // cached into the thumbnail directory, and persisted as a normal record
+    // entry (see `seedDemoThumbnail`), so the user can remove or replace it like
+    // any other thumbnail.
+    const DEMO_THUMBNAIL = {
+      nodeId: 'https://www.w3.org/People/Berners-Lee/card#i',
+      src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/4e/Sir_Tim_Berners-Lee_(cropped).jpg/330px-Sir_Tim_Berners-Lee_(cropped).jpg',
     }
 
     const MAX_RENDER_NODES = 500
@@ -135,6 +134,55 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /**
+     * Seed the built-in FOAF card's demo thumbnail exactly once: download the
+     * image and cache it into the configured thumbnail directory (or the host
+     * default `~/.dsh/thumbnails`), then persist it as a normal `nodeThumbnails`
+     * entry so it can be removed or replaced like any other. Returns a new
+     * record when it changed something, or `null` when there is nothing to do.
+     */
+    async function seedDemoThumbnail(data) {
+      const record = data ?? {}
+      if (record.demoThumbnailSeeded === true) return null
+      const url = typeof record.url === 'string' ? record.url.trim() : ''
+      if (url !== DEFAULT_RDF_URL) return null
+
+      const existing = record.nodeThumbnails !== null && typeof record.nodeThumbnails === 'object'
+        ? record.nodeThumbnails[DEMO_THUMBNAIL.nodeId]
+        : null
+      // Never overwrite a thumbnail the user or an agent already set for this
+      // node — just mark seeded so we stop trying.
+      if (existing !== null && existing !== undefined && typeof existing.src === 'string' && existing.src !== '') {
+        return { ...record, demoThumbnailSeeded: true }
+      }
+
+      try {
+        const dataUrl = await urlToDataUrl(DEMO_THUMBNAIL.src)
+        const dir = typeof record.thumbnailDir === 'string' ? record.thumbnailDir.trim() : ''
+        const response = await fetch('/api/kgv-thumbnails/thumbnail', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ dir, nodeId: DEMO_THUMBNAIL.nodeId, dataUrl }),
+        })
+        if (response.ok) {
+          const result = await response.json()
+          if (typeof result.url === 'string' && result.url !== '') {
+            const next = {
+              ...record,
+              demoThumbnailSeeded: true,
+              nodeThumbnails: { ...(record.nodeThumbnails ?? {}), [DEMO_THUMBNAIL.nodeId]: { src: result.url, offsetX: 0, offsetY: 0 } },
+            }
+            if (typeof result.dir === 'string' && result.dir !== '') next.thumbnailDir = result.dir
+            return next
+          }
+        }
+      } catch (error) {
+        console.warn('dsh-kgv: failed to seed demo thumbnail', error)
+      }
+      // Download/cache failed: don't mark seeded so it retries on a later load.
+      return null
+    }
+
     function loadEngineDeps() {
       return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL), import(EXPORT_IMAGE_URL)])
         .then(([sigmaMod, graphMod, fa2Mod, exportMod]) => ({
@@ -151,7 +199,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: engine thumbnail renderer v5 — cover crop + colored ring)
+    // (rev bump: seed demo thumbnail into the thumbnail directory instead of hard-coding it)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -315,6 +363,7 @@ window.__ModuleLoader__.load({
       resetColors: 'Reset',
       thumbnailsDirLabel: 'Thumbnails directory',
       thumbnailsDirPlaceholder: 'Directory to cache thumbnail images',
+      thumbnailsDirDefaultHint: 'Leave blank to use:',
       thumbnailLabel: 'Thumbnail',
       thumbnailUpload: 'Upload image',
       thumbnailFromUrl: 'URL',
@@ -507,7 +556,7 @@ window.__ModuleLoader__.load({
       const edgeColors = mergeEdgeColors(data.edgeColors)
       const edgeColorsRef = React.useRef(edgeColors)
       edgeColorsRef.current = edgeColors
-      const thumbnails = { ...DEMO_THUMBNAILS, ...normalizeThumbnails(data.nodeThumbnails) }
+      const thumbnails = normalizeThumbnails(data.nodeThumbnails)
       const thumbnailsRef = React.useRef(thumbnails)
       thumbnailsRef.current = thumbnails
 
@@ -559,15 +608,21 @@ window.__ModuleLoader__.load({
           domainRef.current = domain
           const source = resolveSource(data, domain)
           store.load(source)
-            .then(() => {
+            .then(async () => {
               if (cancelled) return
               setSelection([])
+              let next = data
               // First auto-load (no persisted source): persist the summary so
               // Extract corpora and the host transform work immediately.
               if (!hasSource(data)) {
                 const snap = store.getSnapshot()
-                onChange(persistSummary(data, source, snap, domain))
+                next = persistSummary(data, source, snap, domain)
               }
+              // Seed the demo thumbnail once (downloaded + cached into the
+              // thumbnail directory), turning it into a removable record entry.
+              const seeded = await seedDemoThumbnail(next)
+              const final = seeded !== null ? seeded : next
+              if (!cancelled && final !== data) onChange(final)
             })
             .catch(() => { /* status shown from the store snapshot */ })
         }).catch((error) => console.error('dsh-kgv: domain load failed', error))
@@ -642,13 +697,12 @@ window.__ModuleLoader__.load({
       stageRef.current = () => { setSelected(null); setSelection([]) }
 
       const setNodeThumbnail = async (nodeId, src, offsetX, offsetY) => {
-        const dir = typeof data.thumbnailDir === 'string' ? data.thumbnailDir.trim() : ''
-        if (dir === '') {
-          setThumbError('Set the Thumbnails directory first (right sidebar → Thumbnails directory).')
-          return
-        }
         setThumbError(null)
         try {
+          // An empty directory is fine: the host resolves its default
+          // (~/.dsh/thumbnails), creates it, and returns the directory it
+          // actually used, which we persist so the field reflects it.
+          const dir = typeof data.thumbnailDir === 'string' ? data.thumbnailDir.trim() : ''
           const dataUrl = typeof src === 'string' && src.startsWith('data:') ? src : await urlToDataUrl(src)
           const response = await fetch('/api/kgv-thumbnails/thumbnail', {
             method: 'POST',
@@ -661,7 +715,14 @@ window.__ModuleLoader__.load({
           }
           const result = await response.json()
           if (typeof result.url !== 'string' || result.url === '') throw new Error('thumbnail cache returned no URL')
-          onChange({ ...data, nodeThumbnails: { ...(data.nodeThumbnails ?? {}), [nodeId]: { src: result.url, offsetX: Number(offsetX) || 0, offsetY: Number(offsetY) || 0 } } })
+          const next = {
+            ...data,
+            nodeThumbnails: { ...(data.nodeThumbnails ?? {}), [nodeId]: { src: result.url, offsetX: Number(offsetX) || 0, offsetY: Number(offsetY) || 0 } },
+          }
+          // Reflect the directory the host actually used back into the record
+          // so it appears in the editor's "Thumbnails directory" field.
+          if (typeof result.dir === 'string' && result.dir !== '') next.thumbnailDir = result.dir
+          onChange(next)
         } catch (error) {
           setThumbError(error instanceof Error ? error.message : String(error))
         }
@@ -863,6 +924,18 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState(null)
       const [corpora, setCorpora] = React.useState(null)
+      const [defaultDir, setDefaultDir] = React.useState('')
+
+      // Fetch the host's default thumbnail directory (~/.dsh/thumbnails) so the
+      // field can show it as a placeholder before anything has been configured.
+      React.useEffect(() => {
+        let cancelled = false
+        fetch('/api/kgv-thumbnails/default-dir')
+          .then((res) => (res.ok ? res.json() : null))
+          .then((body) => { if (!cancelled && body !== null && typeof body.dir === 'string') setDefaultDir(body.dir) })
+          .catch(() => {})
+        return () => { cancelled = true }
+      }, [])
 
       const patch = (partial) => onChange({ ...data, ...partial })
 
@@ -971,9 +1044,12 @@ window.__ModuleLoader__.load({
           h('label', { className: 'dsw-kgv-label' }, en.thumbnailsDirLabel),
           h('input', {
             type: 'text', className: 'dsw-kgv-input', value: data.thumbnailDir ?? '',
-            placeholder: en.thumbnailsDirPlaceholder,
+            placeholder: defaultDir !== '' ? defaultDir : en.thumbnailsDirPlaceholder,
             onChange: (event) => patch({ thumbnailDir: event.target.value }),
-          })),
+          }),
+          defaultDir !== ''
+            ? h('div', { className: 'dsw-kgv-hint' }, `${en.thumbnailsDirDefaultHint} ${defaultDir}`)
+            : null),
         status === 'error' ? h('div', { className: 'dsw-kgv-hint' }, en.errorHint) : null,
         typeof data.inline === 'string' && data.inline.trim() !== ''
           ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)

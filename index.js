@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import {
   cacheThumbnailFile,
   contentTypeForFilename,
+  defaultThumbnailDir,
   kgvSetNodeThumbnail,
   sanitizeThumbnailFilename,
   thumbnailCacheName,
@@ -105,11 +106,19 @@ export function apply(ctx) {
 
         if (method === 'POST' && url.pathname === '/api/kgv-thumbnails/thumbnail') {
           const body = JSON.parse((await readBody(req)) || '{}')
-          const dir = String(body.dir ?? '').trim()
+          const requestedDir = String(body.dir ?? '').trim()
+          // Empty directory falls back to the default (~/.dsh/thumbnails), so
+          // neither the user nor the agent has to specify one.
+          const dir = requestedDir !== '' ? requestedDir : defaultThumbnailDir(process.env)
           const nodeId = String(body.nodeId ?? body.filename ?? 'node')
           const name = thumbnailCacheName(nodeId, body.dataUrl)
           await cacheThumbnailFile(dir, sanitizeThumbnailFilename(nodeId), body.dataUrl)
-          json(res, 200, { ok: true, url: thumbnailFileUrl(dir, name) })
+          json(res, 200, { ok: true, url: thumbnailFileUrl(dir, name), dir })
+          return
+        }
+
+        if (method === 'GET' && url.pathname === '/api/kgv-thumbnails/default-dir') {
+          json(res, 200, { dir: defaultThumbnailDir(process.env) })
           return
         }
 
@@ -146,13 +155,13 @@ export function apply(ctx) {
 
   const toolDispose = ctx.tools.register(defineTool({
     name: 'kgv_set_node_thumbnail',
-    description: 'Attach an image (avatar, profile picture, or other visual) as the thumbnail of a node in the Knowledge Graph view. Use after searching the web for an appropriate image: pass the image URL (or a data URL), and it will be cached and shown on the node in the graph.',
+    description: 'Set the thumbnail image of a node in the Knowledge Graph view. To attach an image automatically: (1) search the web for an appropriate image (avatar, portrait, logo, or cover art) matching the node\'s label, then (2) call this tool with the chosen image URL (http(s) or data:). The image is downloaded and cached into the thumbnail directory, which is created automatically and defaults to ~/.dsh/thumbnails. The directory actually used is saved back to the Knowledge Graph tab\'s "Thumbnails directory" field, and the cached image then renders on the node in the graph.',
     parameters: {
       nodeId: { type: 'string', required: true, description: 'The node id (an IRI or blank-node id) to attach the thumbnail to.' },
       imageUrl: { type: 'string', required: true, description: 'An http(s) image URL or a data: URL to use as the thumbnail.' },
       offsetX: { type: 'number', description: 'Horizontal offset in pixels of the thumbnail relative to the node circle; defaults to 0.' },
       offsetY: { type: 'number', description: 'Vertical offset in pixels of the thumbnail relative to the node circle; defaults to 0.' },
-      thumbnailDir: { type: 'string', description: 'Optional directory to cache the image file in; defaults to the Knowledge Graph tab\'s configured thumbnail directory.' },
+      thumbnailDir: { type: 'string', description: 'Optional directory to cache the image file in. Defaults to the Knowledge Graph tab\'s configured thumbnail directory, or ~/.dsh/thumbnails if none is set. The directory used is saved back to the tab so it shows in the Thumbnails directory field.' },
     },
     output: {
       schema: {
@@ -163,6 +172,7 @@ export function apply(ctx) {
           nodeId: { type: 'string' },
           src: { type: 'string' },
           cachedPath: { type: 'string' },
+          dir: { type: 'string' },
         },
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],

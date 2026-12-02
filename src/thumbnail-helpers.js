@@ -7,6 +7,7 @@
  */
 
 import { mkdir, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /** A safe file-name stem for a node id (an IRI or blank-node id). */
@@ -21,10 +22,17 @@ export function normalizeThumbnailOffset(value) {
   return Number.isFinite(n) ? Math.max(-500, Math.min(500, n)) : 0
 }
 
-/** Default thumbnail cache directory (fallback when none is configured). */
+/**
+ * Default thumbnail cache directory: `~/.dsh/thumbnails` (the current user's
+ * home directory). `env.HOME` is honored when present (tests set it
+ * explicitly); `os.homedir()` is the fallback so the directory resolves even
+ * when HOME is unset. Users never have to type a directory for it to work.
+ */
 export function defaultThumbnailDir(env) {
-  const home = env && typeof env.DSH_HOME === 'string' && env.DSH_HOME !== '' ? env.DSH_HOME : '/tmp'
-  return join(home, 'storages', 'kgv-thumbnails')
+  const home = env && typeof env.HOME === 'string' && env.HOME.trim() !== ''
+    ? env.HOME.trim()
+    : (typeof homedir === 'function' ? homedir() : '/tmp')
+  return join(home, '.dsh', 'thumbnails')
 }
 
 /** Decode a `data:image/<type>;base64,<…>` URL to `{ ext, buffer }`, or null. */
@@ -125,8 +133,8 @@ export async function kgvSetNodeThumbnail(ctx, args, env = process.env) {
   const record = (await ctx.plaza.getTabRecord(tab.id)) ?? {}
   const dir = (typeof args.thumbnailDir === 'string' && args.thumbnailDir.trim() !== '')
     ? args.thumbnailDir.trim()
-    : (typeof record.thumbnailDir === 'string' && record.thumbnailDir !== '')
-      ? record.thumbnailDir
+    : (typeof record.thumbnailDir === 'string' && record.thumbnailDir.trim() !== '')
+      ? record.thumbnailDir.trim()
       : defaultThumbnailDir(env)
 
   let src = dataUrl
@@ -142,9 +150,12 @@ export async function kgvSetNodeThumbnail(ctx, args, env = process.env) {
   }
 
   const next = applyThumbnailToRecord(record, nodeId, src, args.offsetX, args.offsetY)
+  // Persist the directory that was actually used so it is reflected in the
+  // editor's "Thumbnails directory" field (agent-specified or default path).
+  next.thumbnailDir = dir
   await ctx.plaza.putTabRecord(tab.id, next)
 
-  const result = { ok: true, nodeId, src }
+  const result = { ok: true, nodeId, src, dir }
   if (cachedPath !== null) result.cachedPath = cachedPath
   return result
 }

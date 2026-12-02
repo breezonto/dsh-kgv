@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
@@ -37,9 +37,9 @@ test('normalizeThumbnailOffset clamps to a finite -500..500 range', () => {
   assert.equal(normalizeThumbnailOffset('x'), 0)
 })
 
-test('defaultThumbnailDir uses DSH_HOME when present', () => {
-  assert.equal(defaultThumbnailDir({ DSH_HOME: '/home/u/.dsh' }), join('/home/u/.dsh', 'storages', 'kgv-thumbnails'))
-  assert.equal(defaultThumbnailDir({}), join('/tmp', 'storages', 'kgv-thumbnails'))
+test('defaultThumbnailDir resolves to <home>/.dsh/thumbnails', () => {
+  assert.equal(defaultThumbnailDir({ HOME: '/home/alice' }), join('/home/alice', '.dsh', 'thumbnails'))
+  assert.equal(defaultThumbnailDir({}), join(homedir(), '.dsh', 'thumbnails'))
 })
 
 test('decodeDataUrl extracts extension and buffer', () => {
@@ -107,11 +107,41 @@ test('kgvSetNodeThumbnail resolves, caches, and persists to the kgv tab record',
     assert.ok(result.src.startsWith('/api/kgv-thumbnails/file?dir='), result.src)
     assert.ok(result.src.includes('name=http_example.org_uni_alice.png'), result.src)
     assert.ok(result.cachedPath.endsWith('.png'))
+    assert.equal(result.dir, dir)
+    assert.equal(saved.thumbnailDir, dir) // directory used is persisted back
     assert.equal(saved.nodeThumbnails['http://example.org/uni#alice'].src, result.src)
     assert.equal(saved.nodeThumbnails['http://example.org/uni#alice'].offsetX, 5)
     assert.equal(saved.nodeThumbnails['http://example.org/uni#alice'].offsetY, 0)
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('kgvSetNodeThumbnail persists the default directory when none is given', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'kgv-tool-default-'))
+  try {
+    let saved = null
+    const ctx = {
+      plaza: {
+        getState: async () => ({ tabs: [{ id: 'kgv', providerId: 'kgv' }] }),
+        getTabRecord: async () => ({ url: 'https://example/graph.ttl' }),
+        putTabRecord: async (_id, record) => { saved = record },
+      },
+    }
+
+    const expectedDir = join(base, '.dsh', 'thumbnails')
+    const result = await kgvSetNodeThumbnail(
+      ctx,
+      { nodeId: 'http://example.org/uni#alice', imageUrl: 'data:image/png;base64,aGVsbG8=' },
+      { HOME: base },
+    )
+
+    assert.equal(result.ok, true)
+    assert.equal(result.dir, expectedDir)
+    assert.equal(saved.thumbnailDir, expectedDir)
+    assert.ok(saved.nodeThumbnails['http://example.org/uni#alice'].src.startsWith('/api/kgv-thumbnails/file?'), saved.nodeThumbnails['http://example.org/uni#alice'].src)
+  } finally {
+    await rm(base, { recursive: true, force: true })
   }
 })
 

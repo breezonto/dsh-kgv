@@ -13,8 +13,8 @@
 
 | File | Purpose |
 |---|---|
-| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora). |
-| `src/thumbnail-helpers.js` | Host-side thumbnail helpers (cache/upload/persist) + the `kgv_set_node_thumbnail` tool logic. |
+| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `/api/kgv-thumbnails` route (upload/cache/serve + default-dir), and the `kgv_set_node_thumbnail` tool. |
+| `src/thumbnail-helpers.js` | Host-side thumbnail helpers (default `~/.dsh/thumbnails`, cache/upload/persist) + the `kgv_set_node_thumbnail` tool logic. |
 | `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
@@ -74,6 +74,9 @@ package `files` and are not required by the Host half).
 1. Open **Plaza** → the **Knowledge Graph** tab appears.
 2. First open auto-loads the FOAF card and shows an **overview** of classes
    (green) with hierarchy + aggregated edges, a breadcrumb, badge, and legend.
+   The Tim Berners-Lee demo thumbnail is seeded once: it is downloaded, cached
+   into the **Thumbnails directory**, and persisted as a normal (removable)
+   record entry.
 3. Click a class → drills into its **instances** (blue) and boundary classes;
    click an instance → focuses its **neighbourhood** (multi-hop, light edges on
    the dark background).
@@ -91,7 +94,16 @@ package `files` and are not required by the Host half).
 8. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
 9. **Extract corpora** shows the LLM-readable summary (now includes the
    ontology).
-10. Leave Plaza and re-enter — the source and summary reload from storage.
+10. Select a node → its top-left card shows a **Thumbnail** row: **Upload image**
+    (local file) or **URL** caches the image to the **Thumbnails directory**
+    (defaults to `~/.dsh/thumbnails` when left blank — the host creates it) and
+    renders it on the node; the directory actually used is written back into the
+    field.
+11. Have the Agent set a thumbnail: it web-searches for an image and calls the
+    `kgv_set_node_thumbnail` tool, which downloads and caches the image to the
+    directory (auto-created, default `~/.dsh/thumbnails`), persists that
+    directory into the tab's "Thumbnails directory" field, and renders it.
+12. Leave Plaza and re-enter — the source and summary reload from storage.
 
 ## Adding another graph engine
 
