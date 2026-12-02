@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: bigger arrow head + edge anti-aliasing via sigma rendering subpath)
+    // (rev bump: foldable node/link color palettes in the editor)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -360,6 +360,7 @@ window.__ModuleLoader__.load({
       clearSelection: 'Clear selection',
       selectionHint: 'Shift/Ctrl+click to select nodes · click empty space to clear',
       selectedCount: (n) => `${n} selected`,
+      colorsLabel: 'Colors',
       nodeColorsLabel: 'Node colors',
       edgeColorsLabel: 'Link colors',
       edgeDirect: 'Relationship',
@@ -529,6 +530,19 @@ window.__ModuleLoader__.load({
       .dsw-kgv-reset:hover { background: var(--dsw-alias-bg-layer-1); }
       .dsw-kgv-palette-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
       .dsw-kgv-palette-name { flex: 1; font-size: 12px; color: var(--dsw-alias-label-primary); }
+      .dsw-kgv-foldable { border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .dsw-kgv-foldable:last-child { border-bottom: 0; }
+      .dsw-kgv-foldable-head { appearance: none; -webkit-appearance: none; border: 0; background: transparent;
+        display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;
+        color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 22px;
+        padding: 3px 0; cursor: pointer; border-radius: 5px; }
+      .dsw-kgv-foldable-head:hover { background: var(--dsw-alias-bg-layer-2); }
+      .dsw-kgv-foldable-caret { display: inline-block; width: 12px; text-align: center;
+        color: var(--dsw-alias-label-secondary); font-size: 11px;
+        transition: transform 0.15s ease; transform: rotate(-90deg); }
+      .dsw-kgv-foldable-open .dsw-kgv-foldable-caret { transform: rotate(0deg); }
+      .dsw-kgv-foldable-title { font-weight: 600; }
+      .dsw-kgv-foldable-body { padding: 4px 0 8px 18px; }
       .dsw-kgv-color { appearance: none; -webkit-appearance: none; border: 1px solid var(--dsw-alias-border-l1);
         border-radius: 6px; width: 40px; height: 22px; padding: 0; background: transparent; cursor: pointer; }
       .dsw-kgv-color::-webkit-color-swatch-wrapper { padding: 0; }
@@ -931,6 +945,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState(null)
       const [corpora, setCorpora] = React.useState(null)
       const [defaultDir, setDefaultDir] = React.useState('')
+      const [paletteFold, setPaletteFold] = React.useState({ node: true, edge: true })
 
       // Fetch the host's default thumbnail directory (~/.dsh/thumbnails) so the
       // field can show it as a placeholder before anything has been configured.
@@ -1025,27 +1040,36 @@ window.__ModuleLoader__.load({
         styles,
         h('div', { className: 'dsw-kgv-section' },
           h('div', { className: 'dsw-kgv-palette-head' },
-            h('span', { className: 'dsw-kgv-label' }, en.nodeColorsLabel),
+            h('span', { className: 'dsw-kgv-label' }, en.colorsLabel),
             h('button', { type: 'button', className: 'dsw-kgv-reset', onClick: resetColors }, en.resetColors)),
-          nodeColorFields.map((item) =>
-            h('div', { className: 'dsw-kgv-palette-row', key: item.key },
-              h('span', { className: 'dsw-kgv-palette-name' }, item.label),
-              h('input', {
-                type: 'color',
-                className: 'dsw-kgv-color',
-                value: effectiveNodeColors[item.key],
-                onChange: (event) => setNodeColor(item.key, event.target.value),
-              }))),
-          h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.edgeColorsLabel),
-          edgeColorFields.map((item) =>
-            h('div', { className: 'dsw-kgv-palette-row', key: item.key },
-              h('span', { className: 'dsw-kgv-palette-name' }, item.label),
-              h('input', {
-                type: 'color',
-                className: 'dsw-kgv-color',
-                value: effectiveEdgeColors[item.key],
-                onChange: (event) => setEdgeColor(item.key, event.target.value),
-              })))),
+          h(FoldableGroup, {
+            open: paletteFold.node,
+            onToggle: () => setPaletteFold((prev) => ({ ...prev, node: !prev.node })),
+            title: en.nodeColorsLabel,
+          },
+            nodeColorFields.map((item) =>
+              h('div', { className: 'dsw-kgv-palette-row', key: item.key },
+                h('span', { className: 'dsw-kgv-palette-name' }, item.label),
+                h('input', {
+                  type: 'color',
+                  className: 'dsw-kgv-color',
+                  value: effectiveNodeColors[item.key],
+                  onChange: (event) => setNodeColor(item.key, event.target.value),
+                })))),
+          h(FoldableGroup, {
+            open: paletteFold.edge,
+            onToggle: () => setPaletteFold((prev) => ({ ...prev, edge: !prev.edge })),
+            title: en.edgeColorsLabel,
+          },
+            edgeColorFields.map((item) =>
+              h('div', { className: 'dsw-kgv-palette-row', key: item.key },
+                h('span', { className: 'dsw-kgv-palette-name' }, item.label),
+                h('input', {
+                  type: 'color',
+                  className: 'dsw-kgv-color',
+                  value: effectiveEdgeColors[item.key],
+                  onChange: (event) => setEdgeColor(item.key, event.target.value),
+                }))))),
         h('div', { className: 'dsw-kgv-section' },
           h('label', { className: 'dsw-kgv-label' }, en.thumbnailsDirLabel),
           h('input', {
@@ -1164,6 +1188,16 @@ window.__ModuleLoader__.load({
         if (!map.has(edge.predicate)) map.set(edge.predicate, edge.label)
       }
       return [...map.entries()].map(([predicate, label]) => ({ predicate, label })).sort((a, b) => a.label.localeCompare(b.label))
+    }
+
+    /** A foldable (collapsible) editor group with a caret header. */
+    function FoldableGroup({ open, onToggle, title, children }) {
+      return h('div', { className: `dsw-kgv-foldable${open ? ' dsw-kgv-foldable-open' : ''}` },
+        h('button', { type: 'button', className: 'dsw-kgv-foldable-head', onClick: onToggle },
+          h('span', { className: 'dsw-kgv-foldable-caret' }, '▾'),
+          h('span', { className: 'dsw-kgv-foldable-title' }, title)),
+        open ? h('div', { className: 'dsw-kgv-foldable-body' }, children) : null,
+      )
     }
 
     function ClassTree({ ontology, onFocus, depth = 0 }) {
