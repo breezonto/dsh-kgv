@@ -45,7 +45,8 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 
 | File | Purpose |
 |---|---|
-| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora). |
+| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `kgv_set_node_thumbnail` tool, and the `/api/kgv-thumbnails` route. |
+| `src/thumbnail-helpers.js` | Host-side thumbnail helpers (cache/upload/persist), unit-tested without DSH. |
 | `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |

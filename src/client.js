@@ -34,6 +34,17 @@ window.__ModuleLoader__.load({
     // seed its URL field before the rdf chunk loads).
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
 
+    // Demo thumbnails for the default dataset (Tim Berners-Lee's FOAF card).
+    // These render automatically so the demo graph is immediately recognizable;
+    // a user- or agent-specified thumbnail for the same node overrides them.
+    const DEMO_THUMBNAILS = {
+      'https://www.w3.org/People/Berners-Lee/card#i': {
+        src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/4e/Sir_Tim_Berners-Lee_(cropped).jpg/330px-Sir_Tim_Berners-Lee_(cropped).jpg',
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }
+
     const MAX_RENDER_NODES = 500
     const DEFAULT_HOPS = 2
     const MAX_HOPS = 6
@@ -79,6 +90,51 @@ window.__ModuleLoader__.load({
       return out
     }
 
+    /** Validate a persisted `nodeThumbnails` map into `{ [nodeId]: { src, offsetX, offsetY } }`. */
+    function normalizeThumbnails(map) {
+      if (map === null || typeof map !== 'object') return {}
+      const out = {}
+      for (const [id, thumb] of Object.entries(map)) {
+        if (thumb === null || typeof thumb !== 'object') continue
+        const src = typeof thumb.src === 'string' ? thumb.src : ''
+        if (src === '') continue
+        out[id] = {
+          src,
+          offsetX: Number.isFinite(thumb.offsetX) ? thumb.offsetX : 0,
+          offsetY: Number.isFinite(thumb.offsetY) ? thumb.offsetY : 0,
+        }
+      }
+      return out
+    }
+
+    /** Read a local File as a data URL. */
+    function readLocalImage(file) {
+      return new Promise((resolve, reject) => {
+        if (file === null || typeof FileReader === 'undefined') { reject(new Error('no file')); return }
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(new Error('could not read file'))
+        reader.readAsDataURL(file)
+      })
+    }
+
+    /** Fetch an http(s) URL into a data URL, or resolve data URLs through. */
+    async function urlToDataUrl(url) {
+      const s = String(url ?? '').trim()
+      if (s === '') throw new Error('empty URL')
+      if (s.startsWith('data:')) return s
+      const response = await fetch(s)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      return new Promise((resolve, reject) => {
+        if (typeof FileReader === 'undefined') { reject(new Error('no FileReader')); return }
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(new Error('could not read response'))
+        reader.readAsDataURL(blob)
+      })
+    }
+
     function loadEngineDeps() {
       return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL), import(EXPORT_IMAGE_URL)])
         .then(([sigmaMod, graphMod, fa2Mod, exportMod]) => ({
@@ -95,6 +151,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
+    // (rev bump: engine thumbnail renderer v5 — cover crop + colored ring)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -256,6 +313,15 @@ window.__ModuleLoader__.load({
       edgeHierarchy: 'Hierarchy',
       edgeType: 'Type link',
       resetColors: 'Reset',
+      thumbnailsDirLabel: 'Thumbnails directory',
+      thumbnailsDirPlaceholder: 'Directory to cache thumbnail images',
+      thumbnailLabel: 'Thumbnail',
+      thumbnailUpload: 'Upload image',
+      thumbnailFromUrl: 'URL',
+      thumbnailSetUrl: 'Set from URL',
+      thumbnailRemove: 'Remove thumbnail',
+      thumbnailOffsetX: 'Offset X',
+      thumbnailOffsetY: 'Offset Y',
       propsLabel: 'Properties',
       typeLabel: 'Type',
       sourceLabel: 'RDF source URL',
@@ -354,6 +420,21 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px;
         line-height: 20px; padding: 1px 8px; border-radius: 6px; cursor: pointer; margin-top: 6px; }
       .dsw-kgv-relations-clear:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-thumb-preview { width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
+        border: 1.5px solid var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3, rgba(0,0,0,0.2)); }
+      .dsw-kgv-thumb-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+      .dsw-kgv-thumb-offsets { display: flex; gap: 8px; margin-top: 6px; }
+      .dsw-kgv-thumb-offsets label { flex: 1; }
+      .dsw-kgv-thumb-offsets input { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
+        font-size: 12px; line-height: 18px; padding: 2px 6px; }
+      .dsw-kgv-thumb-input { flex: 1; min-width: 0; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
+        font-size: 12px; line-height: 18px; padding: 2px 6px; }
+      .dsw-kgv-thumb-btn { appearance: none; border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px;
+        line-height: 18px; padding: 1px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+      .dsw-kgv-thumb-btn:hover { background: var(--dsw-alias-bg-layer-1); }
       .dsw-kgv-field { margin-bottom: 12px; }
       .dsw-kgv-label { display: block; font-size: 12px; color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
       .dsw-kgv-input, .dsw-kgv-select, .dsw-kgv-textarea { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
@@ -414,6 +495,8 @@ window.__ModuleLoader__.load({
       const [viewMeta, setViewMeta] = React.useState(null)
       const [selected, setSelected] = React.useState(null)
       const [selection, setSelection] = React.useState([])
+      const [thumbUrl, setThumbUrl] = React.useState('')
+      const [thumbError, setThumbError] = React.useState(null)
       const selectionRef = React.useRef([])
       selectionRef.current = selection
 
@@ -424,6 +507,9 @@ window.__ModuleLoader__.load({
       const edgeColors = mergeEdgeColors(data.edgeColors)
       const edgeColorsRef = React.useRef(edgeColors)
       edgeColorsRef.current = edgeColors
+      const thumbnails = { ...DEMO_THUMBNAILS, ...normalizeThumbnails(data.nodeThumbnails) }
+      const thumbnailsRef = React.useRef(thumbnails)
+      thumbnailsRef.current = thumbnails
 
       // Create the engine once (the engine seam is behind `loadEngineApi`).
       React.useEffect(() => {
@@ -458,6 +544,12 @@ window.__ModuleLoader__.load({
         const engine = engineRef.current
         if (engine !== null) engine.setEdgeColors(edgeColors)
       }, [data.edgeColors])
+
+      // Apply persisted node thumbnails to the engine.
+      React.useEffect(() => {
+        const engine = engineRef.current
+        if (engine !== null) engine.setThumbnails(thumbnails)
+      }, [data.nodeThumbnails])
 
       // Load the source whenever the persisted record changes.
       React.useEffect(() => {
@@ -495,6 +587,7 @@ window.__ModuleLoader__.load({
         setSelected((current) => (current !== null && view.nodes.some((n) => n.id === current) ? current : null))
         await engine.render(view)
         engine.setSelection(selectionRef.current)
+        engine.setThumbnails(thumbnailsRef.current)
       }
 
       React.useEffect(() => {
@@ -548,6 +641,53 @@ window.__ModuleLoader__.load({
       const stageRef = React.useRef(null)
       stageRef.current = () => { setSelected(null); setSelection([]) }
 
+      const setNodeThumbnail = async (nodeId, src, offsetX, offsetY) => {
+        const dir = typeof data.thumbnailDir === 'string' ? data.thumbnailDir.trim() : ''
+        if (dir === '') {
+          setThumbError('Set the Thumbnails directory first (right sidebar → Thumbnails directory).')
+          return
+        }
+        setThumbError(null)
+        try {
+          const dataUrl = typeof src === 'string' && src.startsWith('data:') ? src : await urlToDataUrl(src)
+          const response = await fetch('/api/kgv-thumbnails/thumbnail', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dir, nodeId, dataUrl }),
+          })
+          if (!response.ok) {
+            const body = await response.json().catch(() => ({}))
+            throw new Error(body.error || `HTTP ${response.status}`)
+          }
+          const result = await response.json()
+          if (typeof result.url !== 'string' || result.url === '') throw new Error('thumbnail cache returned no URL')
+          onChange({ ...data, nodeThumbnails: { ...(data.nodeThumbnails ?? {}), [nodeId]: { src: result.url, offsetX: Number(offsetX) || 0, offsetY: Number(offsetY) || 0 } } })
+        } catch (error) {
+          setThumbError(error instanceof Error ? error.message : String(error))
+        }
+      }
+      const updateThumbnailOffsets = (nodeId, src, offsetX, offsetY) => {
+        onChange({ ...data, nodeThumbnails: { ...(data.nodeThumbnails ?? {}), [nodeId]: { src, offsetX: Number(offsetX) || 0, offsetY: Number(offsetY) || 0 } } })
+      }
+      const removeNodeThumbnail = (nodeId) => {
+        onChange({ ...data, nodeThumbnails: { ...(data.nodeThumbnails ?? {}), [nodeId]: undefined } })
+      }
+      const onThumbFile = (nodeId, event) => {
+        const file = event.target.files && event.target.files[0]
+        if (!file) return
+        const cur = thumbnails[nodeId] ?? { src: '', offsetX: 0, offsetY: 0 }
+        readLocalImage(file)
+          .then((dataUrl) => setNodeThumbnail(nodeId, dataUrl, cur.offsetX, cur.offsetY))
+          .catch(() => setThumbError('Could not read the selected image.'))
+        event.target.value = ''
+      }
+      const onThumbUrl = (nodeId) => {
+        const url = (thumbUrl ?? '').trim()
+        if (url === '') return
+        const cur = thumbnails[nodeId] ?? { src: '', offsetX: 0, offsetY: 0 }
+        void setNodeThumbnail(nodeId, url, cur.offsetX, cur.offsetY)
+      }
+
       const goUp = () => {
         setSelection([])
         const domain = domainRef.current
@@ -574,6 +714,7 @@ window.__ModuleLoader__.load({
       const crumbs = meta?.breadcrumb ?? [{ id: null, label: en.overview, level: 'overview' }]
       const selectedNode = selected !== null ? (nodeById.get(selected) ?? null) : null
       const selectedKgNode = selected !== null && kg !== null ? kg.nodes.find((n) => n.id === selected) : null
+      const selectedThumb = selected !== null ? (thumbnails[selected] ?? null) : null
       const relationships = selection.length >= 2 && domainRef.current !== null && kg !== null && ontology !== null
         ? domainRef.current.semantic.relationshipsBetween(kg, ontology, selection)
         : null
@@ -644,6 +785,29 @@ window.__ModuleLoader__.load({
                 selectedKgNode !== null
                   ? (selectedKgNode.props ?? []).slice(0, 6).map((prop, i) =>
                       h('div', { className: 'dsw-kgv-selected-prop', key: i }, `${prop.label}: ${prop.value}`))
+                  : null,
+                h('div', { className: 'dsw-kgv-selected-kind', style: { marginTop: 8 } }, en.thumbnailLabel),
+                selectedThumb !== null
+                  ? h('div', null,
+                      h('div', { className: 'dsw-kgv-thumb-row' },
+                        h('img', { className: 'dsw-kgv-thumb-preview', src: selectedThumb.src, alt: '' }),
+                        h('button', { type: 'button', className: 'dsw-kgv-thumb-btn', onClick: () => removeNodeThumbnail(selected) }, en.thumbnailRemove)),
+                      h('div', { className: 'dsw-kgv-thumb-offsets' },
+                        h('label', null,
+                          h('span', { className: 'dsw-kgv-label' }, en.thumbnailOffsetX),
+                          h('input', { type: 'number', value: selectedThumb.offsetX ?? 0, onChange: (event) => updateThumbnailOffsets(selected, selectedThumb.src, event.target.value, selectedThumb.offsetY) })),
+                        h('label', null,
+                          h('span', { className: 'dsw-kgv-label' }, en.thumbnailOffsetY),
+                          h('input', { type: 'number', value: selectedThumb.offsetY ?? 0, onChange: (event) => updateThumbnailOffsets(selected, selectedThumb.src, selectedThumb.offsetX, event.target.value) }))))
+                  : null,
+                h('div', { className: 'dsw-kgv-thumb-row' },
+                  h('label', { className: 'dsw-kgv-thumb-btn', style: { cursor: 'pointer' } },
+                    en.thumbnailUpload,
+                    h('input', { type: 'file', accept: 'image/*', style: { display: 'none' }, onChange: (event) => onThumbFile(selected, event) })),
+                  h('input', { className: 'dsw-kgv-thumb-input', value: thumbUrl, placeholder: 'https://…/image.png', onChange: (event) => setThumbUrl(event.target.value) }),
+                  h('button', { type: 'button', className: 'dsw-kgv-thumb-btn', onClick: () => onThumbUrl(selected) }, en.thumbnailSetUrl)),
+                thumbError !== null
+                  ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, thumbError)
                   : null,
                 h('div', { className: 'dsw-kgv-selected-hint' }, en.selectedHint))
             : null,
@@ -803,6 +967,13 @@ window.__ModuleLoader__.load({
                 value: effectiveEdgeColors[item.key],
                 onChange: (event) => setEdgeColor(item.key, event.target.value),
               })))),
+        h('div', { className: 'dsw-kgv-section' },
+          h('label', { className: 'dsw-kgv-label' }, en.thumbnailsDirLabel),
+          h('input', {
+            type: 'text', className: 'dsw-kgv-input', value: data.thumbnailDir ?? '',
+            placeholder: en.thumbnailsDirPlaceholder,
+            onChange: (event) => patch({ thumbnailDir: event.target.value }),
+          })),
         status === 'error' ? h('div', { className: 'dsw-kgv-hint' }, en.errorHint) : null,
         typeof data.inline === 'string' && data.inline.trim() !== ''
           ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)

@@ -1,15 +1,28 @@
 /**
  * dsh-kgv — Host half.
  *
- * Registers a data provider with dsh-plaza. The provider implements the
- * abstract `transform(data) -> corpora` contract that dsh-plaza defines: it
- * turns the persisted knowledge-graph summary (source URL or inline RDF,
- * entities, relations, ontology summary) into LLM-readable text. The actual
- * parsing and rendering live in the browser half, behind portable seams (see
- * client.js and the `client.*.js` chunks).
+ * 1. Registers a data provider with dsh-plaza (the `transform → corpora`
+ *    contract).
+ * 2. Adds node thumbnails: an image (avatar/profile/art) per node, persisted in
+ *    the Plaza record, cached to a directory on disk, and renderable in the
+ *    graph. Pure helpers live in `src/thumbnail-helpers.js` (unit-tested).
+ * 3. Registers the `kgv_set_node_thumbnail` tool so an Agent can search for and
+ *    attach an image to a node.
  */
 
-export const inject = ['plaza']
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  cacheThumbnailFile,
+  contentTypeForFilename,
+  kgvSetNodeThumbnail,
+  sanitizeThumbnailFilename,
+  thumbnailCacheName,
+  thumbnailFileUrl,
+} from './src/thumbnail-helpers.js'
+
+export const inject = ['plaza', 'tools', 'webServer']
 
 function asList(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.length > 0) : []
@@ -29,9 +42,12 @@ export function kgvTransform(record) {
   const ontology = data.ontology ?? {}
   const oStats = ontology.stats ?? {}
   const classes = Array.isArray(ontology.classes) ? ontology.classes : []
+  const thumbnailCount = data.nodeThumbnails !== null && typeof data.nodeThumbnails === 'object'
+    ? Object.keys(data.nodeThumbnails).length
+    : 0
 
   const lines = [
-    `Knowledge graph from ${url}: ${entities.length} entities, ${edgeCount} edges${literalCount > 0 ? `, ${literalCount} literal values` : ''}.`,
+    `Knowledge graph from ${url}: ${entities.length} entities, ${edgeCount} edges${literalCount > 0 ? `, ${literalCount} literal values` : ''}${thumbnailCount > 0 ? `, ${thumbnailCount} node thumbnails` : ''}.`,
   ]
   if (typeof oStats.classCount === 'number' && oStats.classCount > 0) {
     lines.push(`Ontology: ${oStats.classCount} classes, ${oStats.instanceCount ?? 0} instances, ${oStats.propertyCount ?? 0} properties.`)
@@ -44,12 +60,116 @@ export function kgvTransform(record) {
   return lines.join('\n')
 }
 
+function json(res, status, body) {
+  const text = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(text),
+  })
+  res.end(text)
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > 8 * 1024 * 1024) { reject(new Error('request body too large')); req.destroy(); return }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
 export function apply(ctx) {
-  const dispose = ctx.plaza.registerProvider({
+  // Register each resource in its own ctx.effect immediately, so a later throw
+  // still cleans up earlier registrations when the fiber is disposed.
+  const providerDispose = ctx.plaza.registerProvider({
     id: 'kgv',
     label: 'Knowledge Graph',
-    description: 'Load and explore RDF knowledge graphs (Turtle, N3, N-Triples) with ontology-driven summarization, semantic levels of detail, and a swappable graph engine.',
+    description: 'Load and explore RDF knowledge graphs (Turtle, N3, N-Triples) with ontology-driven summarization, semantic levels of detail, node thumbnails, and a swappable graph engine.',
     transform: kgvTransform,
   })
-  ctx.effect(() => dispose, 'kgv: plaza provider')
+  ctx.effect(() => providerDispose, 'kgv: plaza provider')
+
+  const routeDispose = ctx.webServer.register({
+    kind: 'prefix',
+    path: '/api/kgv-thumbnails',
+    handler: async (req, res) => {
+      try {
+        const url = new URL(req.url ?? '/', 'http://x')
+        const method = (req.method ?? 'GET').toUpperCase()
+
+        if (method === 'POST' && url.pathname === '/api/kgv-thumbnails/thumbnail') {
+          const body = JSON.parse((await readBody(req)) || '{}')
+          const dir = String(body.dir ?? '').trim()
+          const nodeId = String(body.nodeId ?? body.filename ?? 'node')
+          const name = thumbnailCacheName(nodeId, body.dataUrl)
+          await cacheThumbnailFile(dir, sanitizeThumbnailFilename(nodeId), body.dataUrl)
+          json(res, 200, { ok: true, url: thumbnailFileUrl(dir, name) })
+          return
+        }
+
+        if (method === 'GET' && url.pathname === '/api/kgv-thumbnails/file') {
+          const dir = String(url.searchParams.get('dir') ?? '').trim()
+          const name = String(url.searchParams.get('name') ?? '')
+          if (dir === '' || !/^[a-zA-Z0-9._-]+$/.test(name)) {
+            json(res, 400, { error: 'invalid thumbnail request' })
+            return
+          }
+          let body
+          try {
+            body = await readFile(join(dir, name))
+          } catch (error) {
+            if (error && error.code === 'ENOENT') { json(res, 404, { error: 'thumbnail not found' }); return }
+            throw error
+          }
+          res.writeHead(200, {
+            'content-type': contentTypeForFilename(name),
+            'cache-control': 'no-store',
+            'content-length': body.length,
+          })
+          res.end(body)
+          return
+        }
+
+        json(res, 404, { error: 'unknown route' })
+      } catch (error) {
+        json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  })
+  ctx.effect(() => routeDispose, 'kgv: thumbnail route')
+
+  const toolDispose = ctx.tools.register(defineTool({
+    name: 'kgv_set_node_thumbnail',
+    description: 'Attach an image (avatar, profile picture, or other visual) as the thumbnail of a node in the Knowledge Graph view. Use after searching the web for an appropriate image: pass the image URL (or a data URL), and it will be cached and shown on the node in the graph.',
+    parameters: {
+      nodeId: { type: 'string', required: true, description: 'The node id (an IRI or blank-node id) to attach the thumbnail to.' },
+      imageUrl: { type: 'string', required: true, description: 'An http(s) image URL or a data: URL to use as the thumbnail.' },
+      offsetX: { type: 'number', description: 'Horizontal offset in pixels of the thumbnail relative to the node circle; defaults to 0.' },
+      offsetY: { type: 'number', description: 'Vertical offset in pixels of the thumbnail relative to the node circle; defaults to 0.' },
+      thumbnailDir: { type: 'string', description: 'Optional directory to cache the image file in; defaults to the Knowledge Graph tab\'s configured thumbnail directory.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean' },
+          nodeId: { type: 'string' },
+          src: { type: 'string' },
+          cachedPath: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    execute(args) {
+      return kgvSetNodeThumbnail(ctx, args)
+    },
+  }))
+  ctx.effect(() => toolDispose, 'kgv: thumbnail tool')
 }

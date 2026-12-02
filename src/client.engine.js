@@ -202,6 +202,9 @@ window.__ModuleLoader__.load({
       let forcedNodes = new Set()
       let nodeColors = normalizeNodeColors(options.colors)
       let edgeColors = normalizeEdgeColors(options.edgeColors)
+      let thumbnails = {}
+      const thumbnailImages = new Map()
+      let thumbDrawLogged = false
       let disposed = false
       let renderSeq = 0
       let resizeObserver = null
@@ -398,6 +401,140 @@ window.__ModuleLoader__.load({
         applyHighlight()
       }
 
+      // --- Node thumbnails (drawn on a 2D overlay canvas) -------------------
+      let thumbnailOverlay = null
+
+      function ensureThumbnailOverlay() {
+        if (container === null || typeof document === 'undefined') return null
+        // sigma.kill() removes *every* child of the container (including this
+        // overlay) whenever the graph is re-rendered, so a previously-created
+        // overlay can be left detached from the DOM. Detect that and (re)create
+        // it — otherwise thumbnails are drawn onto an invisible, orphaned
+        // canvas after the first navigation.
+        if (
+          thumbnailOverlay !== null &&
+          thumbnailOverlay.parentNode !== null &&
+          thumbnailOverlay.parentNode === container
+        ) {
+          return thumbnailOverlay
+        }
+        if (thumbnailOverlay !== null && thumbnailOverlay.parentNode !== null) {
+          try { thumbnailOverlay.parentNode.removeChild(thumbnailOverlay) } catch (error) { /* noop */ }
+        }
+        thumbnailOverlay = document.createElement('canvas')
+        thumbnailOverlay.style.position = 'absolute'
+        thumbnailOverlay.style.top = '0'
+        thumbnailOverlay.style.left = '0'
+        thumbnailOverlay.style.pointerEvents = 'none'
+        // Above sigma's WebGL/label canvases so the image isn't hidden behind
+        // the node's colored circle.
+        thumbnailOverlay.style.zIndex = '10'
+        container.appendChild(thumbnailOverlay)
+        return thumbnailOverlay
+      }
+
+      function loadThumbnailImage(src) {
+        if (thumbnailImages.has(src)) return
+        if (typeof Image === 'undefined') return
+        const img = new Image()
+        // No crossOrigin: the thumbnail overlay is never read back (toDataURL),
+        // so drawing a cross-origin image is fine (it only "taints" the canvas,
+        // which we don't export). This lets any public image URL work, exactly
+        // like the plain <img> preview in the inspector card.
+        const entry = { img, loaded: false }
+        thumbnailImages.set(src, entry)
+        img.onload = () => { entry.loaded = true; drawThumbnails() }
+        img.onerror = () => { console.warn('dsh-kgv: thumbnail image failed to load', src); thumbnailImages.delete(src) }
+        img.src = src
+      }
+
+      function drawThumbnails() {
+        if (sigma === null || graph === null) return
+        const overlayCanvas = ensureThumbnailOverlay()
+        if (overlayCanvas === null) return
+        const rect = container.getBoundingClientRect()
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1
+        const width = Math.max(1, Math.floor(rect.width))
+        const height = Math.max(1, Math.floor(rect.height))
+        if (overlayCanvas.width !== Math.floor(width * dpr) || overlayCanvas.height !== Math.floor(height * dpr)) {
+          overlayCanvas.width = Math.floor(width * dpr)
+          overlayCanvas.height = Math.floor(height * dpr)
+          overlayCanvas.style.width = `${width}px`
+          overlayCanvas.style.height = `${height}px`
+        }
+        const g = overlayCanvas.getContext('2d')
+        if (g === null) return
+        g.setTransform(dpr, 0, 0, dpr, 0, 0)
+        g.clearRect(0, 0, width, height)
+
+        for (const nodeId of Object.keys(thumbnails)) {
+          if (!graph.hasNode(nodeId)) continue
+          const thumb = thumbnails[nodeId]
+          if (thumb === null || typeof thumb !== 'object') continue
+          const entry = thumbnailImages.get(thumb.src)
+          if (entry === undefined || entry.loaded !== true) continue
+          const raw = sigma.getNodeDisplayData(nodeId)
+          if (raw === undefined || !Number.isFinite(raw.x) || !Number.isFinite(raw.y)) continue
+          // sigma's getNodeDisplayData returns GRAPH coordinates + raw size;
+          // convert to viewport coordinates and scale the radius for the camera.
+          let position
+          try { position = sigma.framedGraphToViewport({ x: raw.x, y: raw.y }) } catch (error) { continue }
+          if (position === undefined || !Number.isFinite(position.x) || !Number.isFinite(position.y)) continue
+          const scaledSize = typeof sigma.scaleSize === 'function' ? sigma.scaleSize(raw.size) : raw.size
+          const radius = Math.max(4, Number.isFinite(scaledSize) ? scaledSize : (raw.size || 6))
+          const offsetX = Number.isFinite(thumb.offsetX) ? thumb.offsetX : 0
+          const offsetY = Number.isFinite(thumb.offsetY) ? thumb.offsetY : 0
+          const cx = position.x + offsetX
+          const cy = position.y + offsetY
+
+          // Ring color = the node's own fill color (the color the user set for
+          // that node type in the palette), so the thumbnail keeps the node's
+          // color identity instead of a fixed light ring.
+          const ringColor = typeof raw.color === 'string' && raw.color !== '' ? raw.color : '#e8edf5'
+
+          try {
+            // "Cover" crop: scale the source up/down so it fills the circle
+            // while preserving aspect ratio (no horizontal/vertical stretch),
+            // then clip to the circle. The image stays centered on the node.
+            const iw = entry.img.naturalWidth || entry.img.width || 1
+            const ih = entry.img.naturalHeight || entry.img.height || 1
+            const cover = Math.max((radius * 2) / iw, (radius * 2) / ih)
+            const dw = iw * cover
+            const dh = ih * cover
+
+            g.save()
+            g.beginPath()
+            g.arc(cx, cy, radius, 0, Math.PI * 2)
+            g.closePath()
+            g.clip()
+            g.drawImage(entry.img, cx - dw / 2, cy - dh / 2, dw, dh)
+            g.restore()
+
+            // Thin, equal-width ring drawn just inside the circle boundary.
+            const ringWidth = 2
+            g.beginPath()
+            g.arc(cx, cy, Math.max(1, radius - ringWidth / 2), 0, Math.PI * 2)
+            g.lineWidth = ringWidth
+            g.strokeStyle = ringColor
+            g.stroke()
+            if (!thumbDrawLogged) {
+              thumbDrawLogged = true
+              console.info('dsh-kgv: thumbnail rendered for node', nodeId, `@(${Math.round(cx)},${Math.round(cy)}) r=${Math.round(radius)}`)
+            }
+          } catch (error) { /* skip this thumbnail on any draw error */ }
+        }
+      }
+
+      function setThumbnails(map) {
+        thumbnails = (map !== null && typeof map === 'object') ? map : {}
+        for (const thumb of Object.values(thumbnails)) {
+          if (thumb !== null && typeof thumb === 'object' && typeof thumb.src === 'string' && thumb.src !== '') {
+            loadThumbnailImage(thumb.src)
+          }
+        }
+        drawThumbnails()
+      }
+
       function settings() {
         const c = palette(nodeColors, edgeColors)
         return {
@@ -441,6 +578,7 @@ window.__ModuleLoader__.load({
           if (handlers.onNodeClick) handlers.onNodeClick(pinned, { additive: false })
         })
         sigma.on('clickStage', () => { pinned = null; applyHighlight(); if (handlers.onStageClick) handlers.onStageClick() })
+        sigma.on('afterRender', () => drawThumbnails())
       }
 
       function fit() {
@@ -467,7 +605,14 @@ window.__ModuleLoader__.load({
         const seq = ++renderSeq
         await ensureDeps()
         if (disposed || seq !== renderSeq) return
-        if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
+        if (sigma !== null) {
+          try { sigma.kill() } catch (error) { /* noop */ }
+          sigma = null
+          // sigma.kill() just detached the thumbnail overlay canvas from the
+          // DOM; drop the reference so ensureThumbnailOverlay() recreates it
+          // attached to the (rebuilt) sigma layers below.
+          thumbnailOverlay = null
+        }
         graph = buildGraphology(view, deps, palette(nodeColors, edgeColors))
         layoutGraph(graph, deps)
         forcedNodes = new Set()
@@ -475,6 +620,7 @@ window.__ModuleLoader__.load({
         bindEvents()
         observeResize()
         fit()
+        drawThumbnails()
       }
 
       /** Render the current view to a PNG data URL (via @sigma/export-image). */
@@ -498,6 +644,12 @@ window.__ModuleLoader__.load({
         }
         if (resizeObserver !== null) { try { resizeObserver.disconnect() } catch (error) { /* noop */ } resizeObserver = null }
         if (sigma !== null) { try { sigma.kill() } catch (error) { /* noop */ } sigma = null }
+        if (thumbnailOverlay !== null && thumbnailOverlay.parentNode !== null) {
+          try { thumbnailOverlay.parentNode.removeChild(thumbnailOverlay) } catch (error) { /* noop */ }
+        }
+        thumbnailOverlay = null
+        thumbnailImages.clear()
+        thumbnails = {}
         graph = null
         hovered = null
         pinned = null
@@ -505,7 +657,7 @@ window.__ModuleLoader__.load({
         forcedNodes = new Set()
       }
 
-      return { render, fit, destroy, setSelection, setColors, setEdgeColors, capture }
+      return { render, fit, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }

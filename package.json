@@ -17,6 +17,7 @@
     "src/client.ontology.js",
     "src/client.semantic.js",
     "src/client.engine.js",
+    "src/thumbnail-helpers.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
