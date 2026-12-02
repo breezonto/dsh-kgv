@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: foldable node/link color palettes in the editor)
+    // (rev bump: directional arrows in the multi-select relationship card)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -846,11 +846,20 @@ window.__ModuleLoader__.load({
         selection.length >= 2 && relationships !== null
           ? h('div', { className: 'dsw-kgv-relations' },
               h('div', { className: 'dsw-kgv-relations-title' }, `${en.relationshipsLabel} (${relationships.total})`),
-              relationships.pairs.map((pair) =>
-                h('div', { className: 'dsw-kgv-relations-pair', key: `${pair.a}\u0000${pair.b}` },
-                  h('div', { className: 'dsw-kgv-relations-head' }, `${ontologyLabel(ontology, pair.a)} ↔ ${ontologyLabel(ontology, pair.b)}`),
-                  pair.relations.map((rel, i) =>
-                    h('div', { className: 'dsw-kgv-relations-line', key: i }, rel.label)))),
+              relationships.pairs.map((pair) => {
+                const labelA = ontologyLabel(ontology, pair.a)
+                const labelB = ontologyLabel(ontology, pair.b)
+                const forward = pair.relations.some((rel) => rel.source === pair.a)
+                const backward = pair.relations.some((rel) => rel.source === pair.b)
+                const headArrow = forward && backward ? '↔' : (backward ? '←' : '→')
+                return h('div', { className: 'dsw-kgv-relations-pair', key: `${pair.a}\u0000${pair.b}` },
+                  h('div', { className: 'dsw-kgv-relations-head' }, `${labelA} ${headArrow} ${labelB}`),
+                  pair.relations.map((rel, i) => {
+                    const pointsRight = rel.source === pair.a
+                    return h('div', { className: 'dsw-kgv-relations-line', key: i },
+                      pointsRight ? `${rel.label} →` : `← ${rel.label}`)
+                  }))
+              }),
               h('button', { type: 'button', className: 'dsw-kgv-relations-clear', onClick: () => setSelection([]) }, en.clearSelection),
               h('div', { className: 'dsw-kgv-selected-hint' }, en.selectionHint))
           : selectedNode !== null
