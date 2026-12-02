@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: directional arrows in the multi-select relationship card)
+    // (rev bump: single-click focus+center, double-click drill-down)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -355,7 +355,7 @@ window.__ModuleLoader__.load({
       legendGhost: 'Neighbour',
       back: 'Back',
       overview: 'Overview',
-      selectedHint: 'Click a node to focus it · click empty space to clear',
+      selectedHint: 'Click a node to focus/center it · double-click to open it · click empty space to clear',
       relationshipsLabel: 'Relationships',
       clearSelection: 'Clear selection',
       selectionHint: 'Shift/Ctrl+click to select nodes · click empty space to clear',
@@ -587,6 +587,7 @@ window.__ModuleLoader__.load({
           if (cancelled || hostRef.current === null) return
           const engine = engineApi.createSigmaEngine(hostRef.current, {
             onNodeClick: (id, opts) => clickRef.current(id, opts),
+            onNodeDoubleClick: (id) => dblClickRef.current(id),
             onStageClick: () => stageRef.current(),
           }, { loadDeps: loadEngineDeps, colors: nodeColorsRef.current, edgeColors: edgeColorsRef.current })
           engineRef.current = engine
@@ -702,15 +703,28 @@ window.__ModuleLoader__.load({
           return
         }
         setSelection([])
+        setSelected(id)
+        // Single-click = focus only: highlight + center the node in the
+        // viewport, keeping the current graph and node positions fixed (no
+        // re-layout, no navigation).
+        const engine = engineRef.current
+        if (engine !== null && typeof engine.centerOnNode === 'function') engine.centerOnNode(id)
+      }
+
+      const dblClickRef = React.useRef(null)
+      dblClickRef.current = (id) => {
+        if (id === null || id === undefined) return
+        // Double-click = drill down to the node's next level of detail.
         const domain = domainRef.current
         const snap = store.getSnapshot()
-        if (domain === null || snap.kg === null || snap.ontology === null) { setSelected(id); return }
+        if (domain === null || snap.kg === null || snap.ontology === null) return
         const node = nodeById.get(id)
         if (node !== undefined) {
           const next = domain.semantic.advanceFocus(snap.kg, snap.ontology, snap.viewState, node)
           store.setViewState(next)
         }
         setSelected(id)
+        setSelection([])
       }
 
       const stageRef = React.useRef(null)

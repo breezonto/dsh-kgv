@@ -588,6 +588,12 @@ window.__ModuleLoader__.load({
           applyHighlight()
           if (handlers.onNodeClick) handlers.onNodeClick(pinned, { additive: false })
         })
+        sigma.on('doubleClickNode', (event) => {
+          // Stop sigma's default double-click zoom: double-click is reserved for
+          // drilling into the node's next level of detail.
+          if (event !== null && typeof event.preventSigmaDefault === 'function') event.preventSigmaDefault()
+          if (handlers.onNodeDoubleClick) handlers.onNodeDoubleClick(event.node)
+        })
         sigma.on('clickStage', () => { pinned = null; applyHighlight(); if (handlers.onStageClick) handlers.onStageClick() })
         sigma.on('afterRender', () => drawThumbnails())
       }
@@ -599,6 +605,23 @@ window.__ModuleLoader__.load({
         } catch (error) {
           try { sigma.refresh() } catch (error2) { /* noop */ }
         }
+      }
+
+      /**
+       * Center a node in the viewport by panning the camera to its current
+       * (framed-graph) position, keeping the zoom/angle and all node positions
+       * unchanged. Used by single-click focus so the layout never re-runs.
+       */
+      function centerOnNode(nodeId) {
+        if (sigma === null || graph === null || !graph.hasNode(nodeId)) return
+        let data
+        try { data = sigma.getNodeDisplayData(nodeId) } catch (error) { return }
+        if (data === undefined || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return
+        try {
+          const camera = sigma.getCamera()
+          const state = camera.getState()
+          camera.animate({ ...state, x: data.x, y: data.y }, { duration: 300, easing: 'quadraticInOut' })
+        } catch (error) { /* noop */ }
       }
 
       function observeResize() {
@@ -627,6 +650,10 @@ window.__ModuleLoader__.load({
         graph = buildGraphology(view, deps, palette(nodeColors, edgeColors))
         layoutGraph(graph, deps)
         forcedNodes = new Set()
+        // Clear stale interaction state from the previous view (a pinned/hovered
+        // node may not exist in the freshly-built graph after navigation).
+        pinned = null
+        hovered = null
         sigma = new deps.Sigma(graph, container, settings())
         bindEvents()
         observeResize()
@@ -668,7 +695,7 @@ window.__ModuleLoader__.load({
         forcedNodes = new Set()
       }
 
-      return { render, fit, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
+      return { render, fit, centerOnNode, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }
