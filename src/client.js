@@ -216,7 +216,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: collision-avoiding node label placement + first-paint re-render)
+    // (rev bump: light, cleaner owl:sameAs badge chips)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -262,6 +262,15 @@ window.__ModuleLoader__.load({
       const node = ontology.nodeById.get(id)
       if (node !== undefined && typeof node.label === 'string' && node.label !== '') return node.label
       return typeof id === 'string' ? id : String(id ?? '')
+    }
+
+    function prettifyIri(domain, iri) {
+      if (domain !== null && domain.rdf !== null && typeof domain.rdf.prettify === 'function') return domain.rdf.prettify(iri)
+      return typeof iri === 'string' ? iri : String(iri ?? '')
+    }
+
+    function isExternalIri(value) {
+      return typeof value === 'string' && /^https?:\/\//i.test(value)
     }
 
     function clamp(value, min, max) {
@@ -391,6 +400,8 @@ window.__ModuleLoader__.load({
       thumbnailOffsetY: 'Offset Y',
       propsLabel: 'Properties',
       typeLabel: 'Type',
+      namespacePrefix: 'prefix',
+      sameAsLabel: 'owl:sameAs',
       sourceLabel: 'RDF source (URL or file)',
       formatLabel: 'Format',
       load: 'Load',
@@ -451,7 +462,7 @@ window.__ModuleLoader__.load({
       .dsw-kgv-topbar > * { pointer-events: auto; }
       .dsw-kgv-breadcrumb { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap;
         background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
-        border-radius: 8px; padding: 2px 4px; max-width: 60%; }
+        border-radius: 8px; padding: 2px 4px; max-width: 54%; }
       .dsw-kgv-crumb { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary);
         font-size: 12px; line-height: 20px; padding: 1px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
       .dsw-kgv-crumb:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3, rgba(0,0,0,0.08)); }
@@ -460,6 +471,16 @@ window.__ModuleLoader__.load({
       .dsw-kgv-back { appearance: none; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 20px; padding: 1px 8px; border-radius: 8px; cursor: pointer; }
       .dsw-kgv-back:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-namespace { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 36%;
+        background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 8px; padding: 2px 8px; font-size: 11px; line-height: 20px; white-space: nowrap;
+        color: var(--dsw-alias-label-secondary); }
+      .dsw-kgv-ns-key { flex: none; color: var(--dsw-alias-label-secondary); }
+      .dsw-kgv-ns-prefix { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: var(--dsw-alias-label-primary); font-weight: 600; }
+      .dsw-kgv-ns-sep { flex: none; color: var(--dsw-alias-label-secondary); opacity: 0.6; }
+      .dsw-kgv-ns-uri { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-secondary); }
       .dsw-kgv-badge { position: absolute; top: 10px; right: 10px; font-size: 12px; line-height: 20px;
         padding: 0 8px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); z-index: 2; }
@@ -469,14 +490,41 @@ window.__ModuleLoader__.load({
         padding: 4px 10px; border-radius: 8px; z-index: 2; }
       .dsw-kgv-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
       .dsw-kgv-legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-      .dsw-kgv-selected { position: absolute; top: 44px; left: 10px; max-width: 280px;
-        background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
-        border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--dsw-alias-label-primary);
-        z-index: 2; box-shadow: 0 2px 12px rgba(0,0,0,0.14); }
-      .dsw-kgv-selected-title { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
-      .dsw-kgv-selected-kind { color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
-      .dsw-kgv-selected-prop { color: var(--dsw-alias-label-secondary); margin-bottom: 2px; word-break: break-word; }
-      .dsw-kgv-selected-hint { color: var(--dsw-alias-label-secondary); margin-top: 6px; opacity: 0.75; }
+      .dsw-kgv-selected { position: absolute; top: 44px; left: 10px; width: 288px; max-width: calc(100vw - 20px);
+        max-height: 70%; overflow-y: auto; background: var(--dsw-alias-bg-layer-2);
+        border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 10px 12px;
+        font-size: 12px; color: var(--dsw-alias-label-primary); z-index: 2; box-shadow: 0 4px 16px rgba(0,0,0,0.18); }
+      .dsw-kgv-selected-head { display: flex; align-items: flex-start; gap: 8px; }
+      .dsw-kgv-selected-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; margin-top: 4px;
+        box-shadow: 0 0 0 3px var(--dsw-alias-bg-layer-3, rgba(0,0,0,0.12)); }
+      .dsw-kgv-selected-title-wrap { flex: 1; min-width: 0; }
+      .dsw-kgv-selected-title { font-weight: 600; font-size: 13px; line-height: 18px; word-break: break-word; }
+      .dsw-kgv-selected-kind-chip { display: inline-block; margin-top: 4px; font-size: 10px; line-height: 16px;
+        padding: 0 7px; border-radius: 8px; color: var(--dsw-alias-label-secondary);
+        background: var(--dsw-alias-bg-layer-3, rgba(0,0,0,0.12)); font-weight: 600; letter-spacing: 0.02em; }
+      .dsw-kgv-selected-meta { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
+      .dsw-kgv-meta-row { display: flex; gap: 8px; align-items: baseline; }
+      .dsw-kgv-meta-key { flex: none; color: var(--dsw-alias-label-secondary); }
+      .dsw-kgv-meta-val { color: var(--dsw-alias-label-primary); font-weight: 500; word-break: break-word; }
+      .dsw-kgv-selected-section { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
+      .dsw-kgv-selected-section-title { font-size: 10px; font-weight: 600; letter-spacing: 0.06em;
+        text-transform: uppercase; color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
+      .dsw-kgv-prop { margin-bottom: 6px; }
+      .dsw-kgv-prop:last-child { margin-bottom: 0; }
+      .dsw-kgv-prop-name { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); }
+      .dsw-kgv-prop-value { line-height: 17px; color: var(--dsw-alias-label-primary); word-break: break-word; }
+      .dsw-kgv-sameas .dsw-kgv-selected-section-title { color: #7cc4ff; }
+      .dsw-kgv-sameas-row { display: flex; align-items: flex-start; gap: 7px; padding: 6px 9px; margin-bottom: 6px;
+        background: rgba(124,196,255,0.08); border: 1px solid rgba(124,196,255,0.22); border-radius: 7px; }
+      .dsw-kgv-sameas-row:last-child { margin-bottom: 0; }
+      .dsw-kgv-sameas-arrow { flex: none; color: #7cc4ff; font-weight: 700; line-height: 17px; }
+      .dsw-kgv-sameas-body { min-width: 0; }
+      .dsw-kgv-sameas-value { color: #d6ebff; font-weight: 600; text-decoration: none; word-break: break-all; }
+      .dsw-kgv-sameas-value:hover { color: #ffffff; text-decoration: underline; }
+      .dsw-kgv-sameas-iri { display: block; color: var(--dsw-alias-label-secondary); font-size: 11px;
+        word-break: break-all; margin-top: 1px; }
+      .dsw-kgv-selected-hint { color: var(--dsw-alias-label-secondary); margin-top: 10px; padding-top: 8px;
+        border-top: 1px solid var(--dsw-alias-border-l1); opacity: 0.75; line-height: 16px; }
       .dsw-kgv-relations { position: absolute; top: 44px; left: 10px; max-width: 300px; max-height: 62%;
         overflow-y: auto; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
         border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--dsw-alias-label-primary);
@@ -836,6 +884,17 @@ window.__ModuleLoader__.load({
         ghost: nodeColors.ghost,
       }
 
+      // Derived detail for the selected node: namespace/prefix info and any
+      // `owl:sameAs` identity links where it is the subject.
+      const domain = domainRef.current
+      const iriInfo = selectedNode !== null && domain !== null && typeof domain.rdf.iriParts === 'function'
+        ? domain.rdf.iriParts(selectedNode.id)
+        : null
+      const sameAsTargets = selected !== null && kg !== null && domain !== null
+        ? (kg.edges ?? []).filter((e) => e.source === selected && e.predicate === domain.rdf.OWL_SAMEAS).map((e) => e.target)
+        : []
+      const kindColor = palette[selectedNode !== null ? selectedNode.kind : 'resource'] ?? palette.resource
+
       return h('div', { className: 'dsw-kgv-canvas' },
         styles,
         h('div', { ref: hostRef, className: 'dsw-kgv-canvas-frame' }),
@@ -859,7 +918,14 @@ window.__ModuleLoader__.load({
                     className: `dsw-kgv-crumb${i === crumbs.length - 1 ? ' dsw-kgv-crumb-active' : ''}`,
                     onClick: () => goTo(crumb),
                   }, crumb.label),
-                ])))
+                ])),
+              iriInfo !== null && iriInfo.namespace !== ''
+                ? h('div', { className: 'dsw-kgv-namespace', title: iriInfo.iri },
+                    h('span', { className: 'dsw-kgv-ns-key' }, `${en.namespacePrefix}:`),
+                    h('code', { className: 'dsw-kgv-ns-prefix' }, iriInfo.prefix ?? '—'),
+                    h('span', { className: 'dsw-kgv-ns-sep' }, '·'),
+                    h('code', { className: 'dsw-kgv-ns-uri' }, iriInfo.namespace))
+                : null)
           : null,
         snapshot.status === 'ready' && meta !== null && meta.counts
           ? h('div', { className: 'dsw-kgv-badge' },
@@ -893,41 +959,63 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dsw-kgv-selected-hint' }, en.selectionHint))
           : selectedNode !== null
             ? h('div', { className: 'dsw-kgv-selected' },
-                h('div', { className: 'dsw-kgv-selected-title' }, selectedNode.label || selectedNode.id),
-                h('div', { className: 'dsw-kgv-selected-kind' }, kindText(selectedNode.kind)),
+                h('div', { className: 'dsw-kgv-selected-head' },
+                  h('span', { className: 'dsw-kgv-selected-dot', style: { background: kindColor } }),
+                  h('div', { className: 'dsw-kgv-selected-title-wrap' },
+                    h('div', { className: 'dsw-kgv-selected-title' }, selectedNode.label || selectedNode.id),
+                    h('span', { className: 'dsw-kgv-selected-kind-chip' }, kindText(selectedNode.kind)))),
                 ontology !== null && selectedKgNode !== null && ontology.classOf.has(selectedKgNode.id)
-                  ? h('div', { className: 'dsw-kgv-selected-kind' }, `${en.typeLabel}: ${ontologyLabel(ontology, ontology.classOf.get(selectedKgNode.id))}`)
+                  ? h('div', { className: 'dsw-kgv-selected-meta' },
+                      h('div', { className: 'dsw-kgv-meta-row' },
+                        h('span', { className: 'dsw-kgv-meta-key' }, en.typeLabel),
+                        h('span', { className: 'dsw-kgv-meta-val' }, ontologyLabel(ontology, ontology.classOf.get(selectedKgNode.id)))))
+                  : null,
+                sameAsTargets.length > 0
+                  ? h('div', { className: 'dsw-kgv-selected-section dsw-kgv-sameas' },
+                      h('div', { className: 'dsw-kgv-selected-section-title' }, en.sameAsLabel),
+                      sameAsTargets.map((target, i) =>
+                        h('div', { className: 'dsw-kgv-sameas-row', key: `sameAs${i}` },
+                          h('span', { className: 'dsw-kgv-sameas-arrow' }, '→'),
+                          h('div', { className: 'dsw-kgv-sameas-body' },
+                            h('a', {
+                              className: 'dsw-kgv-sameas-value',
+                              href: isExternalIri(target) ? target : undefined,
+                              target: '_blank', rel: 'noreferrer', title: target,
+                            }, prettifyIri(domain, target)),
+                            h('span', { className: 'dsw-kgv-sameas-iri' }, target)))))
                   : null,
                 selectedKgNode !== null && (selectedKgNode.props ?? []).length > 0
-                  ? h('div', { className: 'dsw-kgv-selected-kind' }, en.propsLabel)
+                  ? h('div', { className: 'dsw-kgv-selected-section' },
+                      h('div', { className: 'dsw-kgv-selected-section-title' }, en.propsLabel),
+                      (selectedKgNode.props ?? []).slice(0, 8).map((prop, i) =>
+                        h('div', { className: 'dsw-kgv-prop', key: `prop${i}` },
+                          h('div', { className: 'dsw-kgv-prop-name' }, prop.label),
+                          h('div', { className: 'dsw-kgv-prop-value' }, prop.value))))
                   : null,
-                selectedKgNode !== null
-                  ? (selectedKgNode.props ?? []).slice(0, 6).map((prop, i) =>
-                      h('div', { className: 'dsw-kgv-selected-prop', key: i }, `${prop.label}: ${prop.value}`))
-                  : null,
-                h('div', { className: 'dsw-kgv-selected-kind', style: { marginTop: 8 } }, en.thumbnailLabel),
-                selectedThumb !== null
-                  ? h('div', null,
-                      h('div', { className: 'dsw-kgv-thumb-row' },
-                        h('img', { className: 'dsw-kgv-thumb-preview', src: selectedThumb.src, alt: '' }),
-                        h('button', { type: 'button', className: 'dsw-kgv-thumb-btn', onClick: () => removeNodeThumbnail(selected) }, en.thumbnailRemove)),
-                      h('div', { className: 'dsw-kgv-thumb-offsets' },
-                        h('label', null,
-                          h('span', { className: 'dsw-kgv-label' }, en.thumbnailOffsetX),
-                          h('input', { type: 'number', value: selectedThumb.offsetX ?? 0, onChange: (event) => updateThumbnailOffsets(selected, selectedThumb.src, event.target.value, selectedThumb.offsetY) })),
-                        h('label', null,
-                          h('span', { className: 'dsw-kgv-label' }, en.thumbnailOffsetY),
-                          h('input', { type: 'number', value: selectedThumb.offsetY ?? 0, onChange: (event) => updateThumbnailOffsets(selected, selectedThumb.src, selectedThumb.offsetX, event.target.value) }))))
-                  : null,
-                h('div', { className: 'dsw-kgv-thumb-row' },
-                  h('label', { className: 'dsw-kgv-thumb-btn', style: { cursor: 'pointer' } },
-                    en.thumbnailUpload,
-                    h('input', { type: 'file', accept: 'image/*', style: { display: 'none' }, onChange: (event) => onThumbFile(selected, event) })),
-                  h('input', { className: 'dsw-kgv-thumb-input', value: thumbUrl, placeholder: 'https://…/image.png', onChange: (event) => setThumbUrl(event.target.value) }),
-                  h('button', { type: 'button', className: 'dsw-kgv-thumb-btn', onClick: () => onThumbUrl(selected) }, en.thumbnailSetUrl)),
-                thumbError !== null
-                  ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, thumbError)
-                  : null,
+                h('div', { className: 'dsw-kgv-selected-section' },
+                  h('div', { className: 'dsw-kgv-selected-section-title' }, en.thumbnailLabel),
+                  selectedThumb !== null
+                    ? h('div', null,
+                        h('div', { className: 'dsw-kgv-thumb-row' },
+                          h('img', { className: 'dsw-kgv-thumb-preview', src: selectedThumb.src, alt: '' }),
+                          h('button', { type: 'button', className: 'dsw-kgv-thumb-btn', onClick: () => removeNodeThumbnail(selected) }, en.thumbnailRemove)),
+                        h('div', { className: 'dsw-kgv-thumb-offsets' },
+                          h('label', null,
+                            h('span', { className: 'dsw-kgv-label' }, en.thumbnailOffsetX),
+                            h('input', { type: 'number', value: selectedThumb.offsetX ?? 0, onChange: (event) => updateThumbnailOffsets(selected, selectedThumb.src, event.target.value, selectedThumb.offsetY) })),
+                          h('label', null,
+                            h('span', { className: 'dsw-kgv-label' }, en.thumbnailOffsetY),
+                            h('input', { type: 'number', value: selectedThumb.offsetY ?? 0, onChange: (event) => updateThumbnailOffsets(selected, selectedThumb.src, selectedThumb.offsetX, event.target.value) }))))
+                    : null,
+                  h('div', { className: 'dsw-kgv-thumb-row' },
+                    h('label', { className: 'dsw-kgv-thumb-btn', style: { cursor: 'pointer' } },
+                      en.thumbnailUpload,
+                      h('input', { type: 'file', accept: 'image/*', style: { display: 'none' }, onChange: (event) => onThumbFile(selected, event) })),
+                    h('input', { className: 'dsw-kgv-thumb-input', value: thumbUrl, placeholder: 'https://…/image.png', onChange: (event) => setThumbUrl(event.target.value) }),
+                    h('button', { type: 'button', className: 'dsw-kgv-thumb-btn', onClick: () => onThumbUrl(selected) }, en.thumbnailSetUrl)),
+                  thumbError !== null
+                    ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, thumbError)
+                    : null),
                 h('div', { className: 'dsw-kgv-selected-hint' }, en.selectedHint))
             : null,
       )

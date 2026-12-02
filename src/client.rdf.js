@@ -69,11 +69,16 @@ window.__ModuleLoader__.load({
       ['cc', 'http://creativecommons.org/ns#'],
       ['w3c', 'http://www.w3.org/data#'],
       ['card', 'https://www.w3.org/People/Berners-Lee/card#'],
+      ['wd', 'http://www.wikidata.org/entity/'],
+      ['wdt', 'http://www.wikidata.org/prop/direct/'],
       ['uni', EXAMPLE_ONTOLOGY_BASE],
     ]
     const PREFIX_ENTRIES = PREFIXES
       .map(([prefix, ns]) => ({ prefix, ns }))
       .sort((a, b) => b.ns.length - a.ns.length)
+
+    // Stable IRIs used outside the raw triples layer (identity links etc.).
+    const OWL_SAMEAS = 'http://www.w3.org/2002/07/owl#sameAs'
 
     // ---------------------------------------------------------------------
     // Small helpers
@@ -99,6 +104,29 @@ window.__ModuleLoader__.load({
         return prev >= 0 ? iri.slice(prev + 1, cut) : iri
       }
       return iri
+    }
+
+    /**
+     * Decompose an IRI into its `prefix` (from the known namespace table, or
+     * null when unknown), `namespace` (the part up to and including the last
+     * `#` or `/`), and `local` name. Used to surface domain/namespace info for
+     * a node without a full namespace registry.
+     */
+    function iriParts(iri) {
+      const value = typeof iri === 'string' ? iri : ''
+      if (value === '') return { iri: value, prefix: null, namespace: '', local: value }
+      for (const entry of PREFIX_ENTRIES) {
+        if (value.startsWith(entry.ns)) {
+          return { iri: value, prefix: entry.prefix, namespace: entry.ns, local: value.slice(entry.ns.length) }
+        }
+      }
+      const hash = value.lastIndexOf('#')
+      const slash = value.lastIndexOf('/')
+      const cut = Math.max(hash, slash)
+      if (cut >= 0) {
+        return { iri: value, prefix: null, namespace: value.slice(0, cut + 1), local: value.slice(cut + 1) }
+      }
+      return { iri: value, prefix: null, namespace: '', local: value }
     }
 
     function detectFormat(text, requested) {
@@ -242,8 +270,10 @@ window.__ModuleLoader__.load({
       EXAMPLE_ONTOLOGY_TTL,
       PREFIXES,
       PREFIX_ENTRIES,
+      OWL_SAMEAS,
       truncate,
       prettify,
+      iriParts,
       detectFormat,
       termId,
       buildKnowledgeGraph,

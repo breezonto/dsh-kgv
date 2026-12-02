@@ -8,7 +8,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { loadModule } from './harness/load-chunk.mjs'
-import { universityQuads, NS } from './fixtures.mjs'
+import { universityQuads, NS, named, quad } from './fixtures.mjs'
 
 const rdf = loadModule('client.rdf.js')
 const { ex, rdf: rdfNs, rdfs, owl } = NS
@@ -24,7 +24,33 @@ test('prettify maps known namespaces and falls back to the local name', () => {
   assert.equal(rdf.prettify(`${ex}alice`), 'uni:alice')
   assert.equal(rdf.prettify(`${rdfs}label`), 'rdfs:label')
   assert.equal(rdf.prettify('http://unknown.example/path/to/Thing'), 'Thing')
+  assert.equal(rdf.prettify('http://www.wikidata.org/entity/Q4781'), 'wd:Q4781')
   assert.equal(rdf.prettify(''), '(blank)')
+})
+
+test('iriParts decomposes an IRI into prefix, namespace, and local name', () => {
+  assert.deepEqual(rdf.iriParts('http://xmlns.com/foaf/0.1/name'),
+    { iri: 'http://xmlns.com/foaf/0.1/name', prefix: 'foaf', namespace: 'http://xmlns.com/foaf/0.1/', local: 'name' })
+  assert.deepEqual(rdf.iriParts('http://www.wikidata.org/entity/Q4781'),
+    { iri: 'http://www.wikidata.org/entity/Q4781', prefix: 'wd', namespace: 'http://www.wikidata.org/entity/', local: 'Q4781' })
+
+  const unknown = rdf.iriParts('http://example.com/a/b/c')
+  assert.equal(unknown.prefix, null)
+  assert.equal(unknown.namespace, 'http://example.com/a/b/')
+  assert.equal(unknown.local, 'c')
+
+  assert.deepEqual(rdf.iriParts(''), { iri: '', prefix: null, namespace: '', local: '' })
+})
+
+test('buildKnowledgeGraph keeps owl:sameAs identity edges (subject → object)', () => {
+  assert.equal(rdf.OWL_SAMEAS, `${owl}sameAs`)
+  const kg = rdf.buildKnowledgeGraph([
+    quad(named(`${ex}castilla`), named(`${owl}sameAs`), named('http://www.wikidata.org/entity/Q4781')),
+  ])
+  const edge = kg.edges.find((e) => e.source === `${ex}castilla`)
+  assert.ok(edge)
+  assert.equal(edge.predicate, rdf.OWL_SAMEAS)
+  assert.equal(edge.target, 'http://www.wikidata.org/entity/Q4781')
 })
 
 test('buildKnowledgeGraph separates literals into props and builds edges', () => {
