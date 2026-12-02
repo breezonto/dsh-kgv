@@ -193,6 +193,9 @@ test('breadcrumb reflects the current LOD path', () => {
   assert.equal(crumbs[1].id, `${ex}Student`)
   assert.equal(crumbs[2].level, 'entity')
   assert.equal(crumbs[2].id, `${ex}alice`)
+  // Breadcrumb uses the entity name (compact IRI), not rdfs:label.
+  assert.equal(crumbs[1].label, 'uni:Student')
+  assert.equal(crumbs[2].label, 'uni:alice')
 })
 
 test('render cap keeps the focus node and truncates large views', () => {

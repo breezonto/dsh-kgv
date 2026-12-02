@@ -390,11 +390,11 @@ window.__ModuleLoader__.load({
 
       const crumbs = [{ id: null, label: 'Overview', level: 'overview' }]
       if (state.level === 'class' && state.focusId) {
-        crumbs.push({ id: state.focusId, label: labelOf(ontology, state.focusId), level: 'class' })
+        crumbs.push({ id: state.focusId, label: nameOf(ontology, state.focusId), level: 'class' })
       } else if (state.level === 'entity' && state.focusId) {
         const cls = ontology.classOf.get(state.focusId)
-        if (cls !== undefined) crumbs.push({ id: cls, label: labelOf(ontology, cls), level: 'class' })
-        crumbs.push({ id: state.focusId, label: labelOf(ontology, state.focusId), level: 'entity' })
+        if (cls !== undefined) crumbs.push({ id: cls, label: nameOf(ontology, cls), level: 'class' })
+        crumbs.push({ id: state.focusId, label: nameOf(ontology, state.focusId), level: 'entity' })
       }
       view.meta.breadcrumb = crumbs
       return view
