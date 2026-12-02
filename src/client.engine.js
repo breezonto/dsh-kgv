@@ -34,6 +34,66 @@ window.__ModuleLoader__.load({
       return Math.max(min, Math.min(max, value))
     }
 
+    // ---------------------------------------------------------------------
+    // Label collision-avoidance geometry (pure, unit-testable).
+    // ---------------------------------------------------------------------
+    function rectOverlapsCircle(box, cx, cy, r) {
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return false
+      const closestX = clamp(cx, box.x0, box.x1)
+      const closestY = clamp(cy, box.y0, box.y1)
+      const dx = cx - closestX
+      const dy = cy - closestY
+      return (dx * dx + dy * dy) < r * r
+    }
+
+    function rectOverlapsRect(a, b) {
+      return !(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0)
+    }
+
+    // Candidate text anchors (top-left of the text, for `textAlign: 'left'` +
+    // `textBaseline: 'middle'`), ordered by preference: the default (right) is
+    // tried first, then top/bottom/left, then the four corners.
+    function labelAnchorCandidates(node, textWidth, halfHeight, gap = 4) {
+      const { x, y, r } = node
+      return [
+        { ax: x + r + gap, ay: y },                                     // right
+        { ax: x - textWidth / 2, ay: y - r - gap - halfHeight },        // top
+        { ax: x - r - gap - textWidth, ay: y },                         // left
+        { ax: x - textWidth / 2, ay: y + r + gap + halfHeight },        // bottom
+        { ax: x + r + gap, ay: y - r - gap - halfHeight },              // top-right
+        { ax: x + r + gap, ay: y + r + gap + halfHeight },              // bottom-right
+        { ax: x - r - gap - textWidth, ay: y - r - gap - halfHeight },  // top-left
+        { ax: x - r - gap - textWidth, ay: y + r + gap + halfHeight },  // bottom-left
+      ]
+    }
+
+    function labelBoxFor(anchor, textWidth, halfHeight, pad = 2) {
+      return {
+        x0: anchor.ax - pad,
+        y0: anchor.ay - halfHeight,
+        x1: anchor.ax + textWidth + pad,
+        y1: anchor.ay + halfHeight,
+      }
+    }
+
+    // Pick the first candidate whose box neither overlaps an obstacle circle
+    // nor an already-placed label box; fall back to the primary (right) anchor.
+    function chooseLabelAnchor(candidates, textWidth, halfHeight, pad, obstacles, taken) {
+      for (let i = 0; i < candidates.length; i += 1) {
+        const box = labelBoxFor(candidates[i], textWidth, halfHeight, pad)
+        let collides = false
+        for (let j = 0; j < obstacles.length && !collides; j += 1) {
+          if (rectOverlapsCircle(box, obstacles[j].x, obstacles[j].y, obstacles[j].r + 2)) collides = true
+        }
+        for (let j = 0; j < taken.length && !collides; j += 1) {
+          if (rectOverlapsRect(box, taken[j])) collides = true
+        }
+        if (!collides) return { anchor: candidates[i], box }
+      }
+      const fallback = candidates[0]
+      return { anchor: fallback, box: labelBoxFor(fallback, textWidth, halfHeight, pad) }
+    }
+
     // Default node-fill colors, kept fixed (not theme-derived) so nodes never
     // degrade to invisible/white on any platform or theme. The user can override
     // them through the editor's palette widget; `normalizeNodeColors` validates.
@@ -201,6 +261,11 @@ window.__ModuleLoader__.load({
       let viewFocus = null
       let selection = new Set()
       let forcedNodes = new Set()
+      // Collision-avoidance state for node labels, rebuilt once per render
+      // frame (see the `defaultDrawNodeLabel` override below).
+      let labelFrameDirty = true
+      let screenNodes = []
+      let placedLabels = []
       let nodeColors = normalizeNodeColors(options.colors)
       let edgeColors = normalizeEdgeColors(options.edgeColors)
       let thumbnails = {}
@@ -560,6 +625,97 @@ window.__ModuleLoader__.load({
         drawThumbnails()
       }
 
+      // -------------------------------------------------------------------
+      // Collision-aware node label placement.
+      //
+      // sigma's built-in `defaultDrawNodeLabel` pins every label hard to the
+      // RIGHT of its node (`x + size + 3`), so neighbouring nodes and labels
+      // can overlap no matter how much the label grid reduces the label count.
+      // We replace it with a placer that tries a small set of anchor offsets
+      // (right first, then top/bottom/left, then the four corners) and keeps
+      // the first that does not overlap another node's circle or a label that
+      // was already placed this frame. The candidate state is rebuilt lazily on
+      // the first label of each render frame, so it tracks pan/zoom and stays
+      // cheap even while the camera is animating.
+      // -------------------------------------------------------------------
+
+      function labelFillStyle(settings, data) {
+        const lc = settings && settings.labelColor
+        if (lc && lc.attribute) return data[lc.attribute] || lc.color || '#000'
+        return (lc && lc.color) || '#000'
+      }
+
+      function computeScreenNodes() {
+        const nodes = []
+        if (sigma === null || graph === null) return nodes
+        let width = 0
+        let height = 0
+        try {
+          const dims = sigma.getDimensions()
+          width = dims.width || 0
+          height = dims.height || 0
+        } catch (error) { /* noop */ }
+        const margin = 400
+        graph.forEachNode((id) => {
+          try {
+            const raw = sigma.getNodeDisplayData(id)
+            if (raw === undefined || !Number.isFinite(raw.x) || !Number.isFinite(raw.y)) return
+            const p = sigma.framedGraphToViewport({ x: raw.x, y: raw.y })
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return
+            if (p.x < -margin || p.x > width + margin || p.y < -margin || p.y > height + margin) return
+            const r = typeof sigma.scaleSize === 'function' ? sigma.scaleSize(raw.size) : raw.size
+            nodes.push({ id, x: p.x, y: p.y, r: Math.max(0, Number.isFinite(r) ? r : 0) })
+          } catch (error) { /* skip this node */ }
+        })
+        return nodes
+      }
+
+      function rebuildLabelFrame() {
+        screenNodes = computeScreenNodes()
+        placedLabels = []
+        labelFrameDirty = false
+      }
+
+      function drawNodeLabel(context, data, settings) {
+        const label = typeof data.label === 'string' ? data.label : ''
+        if (label === '') return
+        const labelSize = settings.labelSize ?? 14
+        const labelFont = settings.labelFont ?? 'Arial'
+        const labelWeight = settings.labelWeight ?? 'normal'
+        const fillStyle = labelFillStyle(settings, data)
+
+        if (sigma === null || graph === null) {
+          // No engine yet (defensive): fall back to sigma's default placement.
+          context.fillStyle = fillStyle
+          context.font = `${labelWeight} ${labelSize}px ${labelFont}`
+          context.fillText(label, data.x + (Number.isFinite(data.size) ? data.size : 0) + 3, data.y + labelSize / 3)
+          return
+        }
+
+        if (labelFrameDirty) rebuildLabelFrame()
+
+        context.font = `${labelWeight} ${labelSize}px ${labelFont}`
+        const textWidth = context.measureText(label).width || 0
+        const pad = 2
+        const halfHeight = labelSize * 0.6 + pad
+        const r = Math.max(0, Number.isFinite(data.size) ? data.size : 0)
+        const selfId = data.key ?? data.id
+
+        const candidates = labelAnchorCandidates({ x: data.x, y: data.y, r }, textWidth, halfHeight, 4)
+        const obstacles = []
+        for (let i = 0; i < screenNodes.length; i += 1) {
+          if (screenNodes[i].id !== selfId) obstacles.push(screenNodes[i])
+        }
+
+        const { anchor, box } = chooseLabelAnchor(candidates, textWidth, halfHeight, pad, obstacles, placedLabels)
+        placedLabels.push(box)
+
+        context.fillStyle = fillStyle
+        context.textAlign = 'left'
+        context.textBaseline = 'middle'
+        context.fillText(label, anchor.ax, anchor.ay)
+      }
+
       function settings() {
         const c = palette(nodeColors, edgeColors)
         // Customize sigma's built-in arrow program so the arrow head is larger
@@ -576,6 +732,7 @@ window.__ModuleLoader__.load({
           defaultNodeType: 'circle',
           defaultEdgeType: 'arrow',
           defaultDrawNodeHover: drawNodeHover,
+          defaultDrawNodeLabel: drawNodeLabel,
           renderLabels: true,
           renderEdgeLabels: true,
           labelColor: { color: c.label },
@@ -620,7 +777,7 @@ window.__ModuleLoader__.load({
           if (handlers.onNodeDoubleClick) handlers.onNodeDoubleClick(event.node)
         })
         sigma.on('clickStage', () => { pinned = null; applyHighlight(); if (handlers.onStageClick) handlers.onStageClick() })
-        sigma.on('afterRender', () => drawThumbnails())
+        sigma.on('afterRender', () => { labelFrameDirty = true; drawThumbnails() })
       }
 
       function fit() {
@@ -658,6 +815,11 @@ window.__ModuleLoader__.load({
         graph = buildGraphology(view, deps, palette(nodeColors, edgeColors))
         layoutGraph(graph, deps)
         forcedNodes = new Set()
+        // Reset label-placement state: it is recomputed against the new graph
+        // and camera on the next render frame.
+        labelFrameDirty = true
+        screenNodes = []
+        placedLabels = []
         // Clear stale interaction state from the previous view (a pinned/hovered
         // node may not exist in the freshly-built graph after navigation).
         pinned = null
@@ -674,6 +836,11 @@ window.__ModuleLoader__.load({
         observeResize()
         fit()
         drawThumbnails()
+        // The constructor's own render runs while the `sigma` closure is still
+        // null (so labels use the fallback path). Schedule one more render now
+        // that the instance is assigned so the collision-aware placer runs even
+        // when `fit()` leaves the camera unchanged (no animation frames).
+        sigma.scheduleRender()
       }
 
       /** Render the current view to a PNG data URL (via @sigma/export-image). */
@@ -709,6 +876,9 @@ window.__ModuleLoader__.load({
         viewFocus = null
         selection = new Set()
         forcedNodes = new Set()
+        labelFrameDirty = true
+        screenNodes = []
+        placedLabels = []
       }
 
       return { render, fit, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
@@ -730,6 +900,11 @@ window.__ModuleLoader__.load({
       positionsValid,
       layoutGraph,
       createSigmaEngine,
+      rectOverlapsCircle,
+      rectOverlapsRect,
+      labelAnchorCandidates,
+      labelBoxFor,
+      chooseLabelAnchor,
       KG_ENGINE_REGISTRY,
     }
   },

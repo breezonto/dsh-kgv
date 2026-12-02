@@ -85,3 +85,59 @@ test('normalizeEdgeColors merges valid overrides onto fixed defaults', () => {
   assert.equal(merged.aggregate, engine.DEFAULT_EDGE_COLORS.aggregate) // invalid → default
   assert.equal(merged.hierarchy, engine.DEFAULT_EDGE_COLORS.hierarchy)
 })
+
+// --- Label collision-avoidance geometry -------------------------------------
+
+test('rectOverlapsCircle detects circle/rect intersection', () => {
+  const box = { x0: 0, y0: 0, x1: 10, y1: 10 }
+  assert.equal(engine.rectOverlapsCircle(box, 5, 5, 3), true)   // center inside
+  assert.equal(engine.rectOverlapsCircle(box, 30, 30, 3), false) // far away
+  assert.equal(engine.rectOverlapsCircle(box, 5, 12, 3), true)   // just outside the edge
+  assert.equal(engine.rectOverlapsCircle(box, 5, 15, 3), false)  // beyond the radius
+})
+
+test('rectOverlapsRect detects AABB overlap (touching is not overlap)', () => {
+  const a = { x0: 0, y0: 0, x1: 10, y1: 10 }
+  assert.equal(engine.rectOverlapsRect(a, { x0: 5, y0: 5, x1: 15, y1: 15 }), true)
+  assert.equal(engine.rectOverlapsRect(a, { x0: 10, y0: 0, x1: 20, y1: 10 }), false) // shares an edge
+  assert.equal(engine.rectOverlapsRect(a, { x0: 20, y0: 20, x1: 30, y1: 30 }), false)
+})
+
+test('labelAnchorCandidates prefers right and offers 8 fallback anchors', () => {
+  const anchors = engine.labelAnchorCandidates({ x: 0, y: 0, r: 5 }, 10, 4, 4)
+  assert.equal(anchors.length, 8)
+  assert.deepEqual(anchors[0], { ax: 9, ay: 0 })                 // right, first
+  assert.deepEqual(anchors[1], { ax: -5, ay: -13 })              // top
+  assert.deepEqual(anchors[2], { ax: -19, ay: 0 })               // left
+  assert.deepEqual(anchors[3], { ax: -5, ay: 13 })               // bottom
+})
+
+test('chooseLabelAnchor keeps the default right anchor when nothing collides', () => {
+  const candidates = engine.labelAnchorCandidates({ x: 0, y: 0, r: 5 }, 10, 4, 4)
+  const { anchor, box } = engine.chooseLabelAnchor(candidates, 10, 4, 2, [], [])
+  assert.deepEqual(anchor, { ax: 9, ay: 0 })
+  assert.equal(box.x0 < box.x1 && box.y0 < box.y1, true)
+})
+
+test('chooseLabelAnchor translates away from an obstructing node', () => {
+  const candidates = engine.labelAnchorCandidates({ x: 0, y: 0, r: 5 }, 10, 4, 4)
+  // A node sits directly to the right, overlapping the default label box.
+  const obstacle = [{ x: 20, y: 0, r: 8 }]
+  const { anchor } = engine.chooseLabelAnchor(candidates, 10, 4, 2, obstacle, [])
+  assert.deepEqual(anchor, { ax: -5, ay: -13 }) // moved above (top candidate)
+})
+
+test('chooseLabelAnchor avoids an already-placed label', () => {
+  const candidates = engine.labelAnchorCandidates({ x: 0, y: 0, r: 5 }, 10, 4, 4)
+  // A previously placed label occupies the default (right) slot only.
+  const taken = [{ x0: 8, y0: -3, x1: 20, y1: 3 }]
+  const { anchor } = engine.chooseLabelAnchor(candidates, 10, 4, 2, [], taken)
+  assert.deepEqual(anchor, { ax: -5, ay: -13 }) // moved above (top candidate)
+})
+
+test('chooseLabelAnchor falls back to the right anchor when every candidate is blocked', () => {
+  const candidates = engine.labelAnchorCandidates({ x: 0, y: 0, r: 5 }, 10, 4, 4)
+  const hugeObstacle = [{ x: 0, y: 0, r: 1000 }]
+  const { anchor } = engine.chooseLabelAnchor(candidates, 10, 4, 2, hugeObstacle, [])
+  assert.deepEqual(anchor, { ax: 9, ay: 0 }) // primary anchor, still drawn
+})
