@@ -44,6 +44,9 @@ window.__ModuleLoader__.load({
       VOCABULARY.OWL_DATATYPE_PROPERTY,
       VOCABULARY.OWL_ANNOTATION_PROPERTY,
     ])
+    // Predicates (in prettified form) used for human-readable labels in the
+    // editor / detail contexts (class tree, breadcrumbs, cards). Graph node
+    // labels use `nameOf` (compact IRI) instead — see client.semantic.js.
     const LABEL_PREDICATES = new Set(['rdfs:label', 'skos:prefLabel'])
 
     function addToSet(map, key, value) {

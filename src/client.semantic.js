@@ -34,6 +34,17 @@ window.__ModuleLoader__.load({
       return typeof id === 'string' ? id : String(id ?? '')
     }
 
+    /**
+     * The entity's identifier name — the compact IRI / local name — rather than
+     * an rdfs:label. Used for the graph node labels so the node shows the entity
+     * name defined in the data's identifiers, not a (possibly verbose) label.
+     */
+    function nameOf(ontology, id) {
+      const node = ontology.nodeById.get(id)
+      if (node !== undefined && typeof node.label === 'string' && node.label !== '') return node.label
+      return typeof id === 'string' ? id : String(id ?? '')
+    }
+
     /** All instances of a class and its subclasses (transitive membership). */
     function allInstancesOf(ontology, classId) {
       const classes = new Set([classId])
@@ -59,7 +70,7 @@ window.__ModuleLoader__.load({
 
     function classNode(ontology, id, options = {}) {
       const memberCount = ontology.instancesOf.get(id)?.size ?? 0
-      const label = `${labelOf(ontology, id)} (${memberCount})`
+      const label = `${nameOf(ontology, id)} (${memberCount})`
       return {
         id, label, kind: 'class', memberCount,
         isFocus: options.isFocus === true,
@@ -69,14 +80,14 @@ window.__ModuleLoader__.load({
 
     function entityNode(ontology, id, options = {}) {
       return {
-        id, label: labelOf(ontology, id), kind: nodeKind(ontology, id),
+        id, label: nameOf(ontology, id), kind: nodeKind(ontology, id),
         isFocus: options.isFocus === true,
         context: options.context === true,
       }
     }
 
     function ghostNode(ontology, id) {
-      return { id, label: labelOf(ontology, id), kind: 'ghost', ghost: true }
+      return { id, label: nameOf(ontology, id), kind: 'ghost', ghost: true }
     }
 
     function edge(id, source, target, kind, options = {}) {
@@ -469,6 +480,7 @@ window.__ModuleLoader__.load({
       ontologySummary,
       relationshipsBetween,
       labelOf,
+      nameOf,
     }
   },
 })

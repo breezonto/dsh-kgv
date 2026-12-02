@@ -88,6 +88,13 @@ test('entity view (maxHops=1) shows 1-hop neighbours + ghost frontier', () => {
   assert.equal(view.edges.filter((e) => e.kind === 'type').length, 2)
 })
 
+test('graph node labels use the entity name (compact IRI), not rdfs:label', () => {
+  const view = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice`, maxHops: 1 })
+  const aliceNode = view.nodes.find((n) => n.id === `${ex}alice`)
+  // rdfs:label is "Alice"; the graph should show the identifier name instead.
+  assert.equal(aliceNode.label, 'uni:alice')
+})
+
 test('entity view honors maxHops for multi-hop expansion', () => {
   const view = semantic.selectView(kg, ontology, { ...OVERVIEW, level: 'entity', focusId: `${ex}alice`, maxHops: 2 })
   const ids = new Set(view.nodes.map((n) => n.id))
