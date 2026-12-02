@@ -27,6 +27,11 @@ window.__ModuleLoader__.load({
     // CDN dependencies (browser-only; injected into the pure chunks)
     // ---------------------------------------------------------------------
     const SIGMA_URL = 'https://cdn.jsdelivr.net/npm/sigma@3.0.0/+esm'
+    // sigma's `rendering` subpath exposes the edge-program factories (e.g.
+    // `createEdgeArrowProgram`) that the main `+esm` bundle does not re-export.
+    // This file and its relative imports are all pre-bundled ESM chunks with
+    // `access-control-allow-origin: *`, so it is safe to import in the browser.
+    const SIGMA_RENDERING_URL = 'https://cdn.jsdelivr.net/npm/sigma@3.0.0/rendering/dist/sigma-rendering.esm.js'
     const GRAPHOLOGY_URL = 'https://cdn.jsdelivr.net/npm/graphology@0.25.4/+esm'
     const FORCE_ATLAS2_URL = 'https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/+esm'
     const EXPORT_IMAGE_URL = 'https://cdn.jsdelivr.net/npm/@sigma/export-image@3.0.0/+esm'
@@ -184,12 +189,13 @@ window.__ModuleLoader__.load({
     }
 
     function loadEngineDeps() {
-      return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL), import(EXPORT_IMAGE_URL)])
-        .then(([sigmaMod, graphMod, fa2Mod, exportMod]) => ({
+      return Promise.all([import(SIGMA_URL), import(GRAPHOLOGY_URL), import(FORCE_ATLAS2_URL), import(EXPORT_IMAGE_URL), import(SIGMA_RENDERING_URL)])
+        .then(([sigmaMod, graphMod, fa2Mod, exportMod, renderingMod]) => ({
           Sigma: sigmaMod.default,
           MultiDirectedGraph: graphMod.MultiDirectedGraph,
           forceAtlas2: fa2Mod.default,
           drawOnCanvas: exportMod.drawOnCanvas,
+          createEdgeArrowProgram: renderingMod.createEdgeArrowProgram,
         }))
     }
 
@@ -199,7 +205,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: seed demo thumbnail into the thumbnail directory instead of hard-coding it)
+    // (rev bump: bigger arrow head + edge anti-aliasing via sigma rendering subpath)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))

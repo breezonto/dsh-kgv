@@ -137,7 +137,9 @@ package `files` and are not required by the Host half).
   (`var(--dsw-alias-*)`). Dispose the engine in effect cleanup.
 - Pin CDN versions; do not float `@3` / `@0` / `@1`.
 - sigma@3.0.0 bundles only `circle` nodes and `arrow`/`line` edges — do not set
-  other node/edge types.
+  other node/edge types. The arrow head is customized via
+  `createEdgeArrowProgram({ lengthToThicknessRatio, widenessToThicknessRatio })`,
+  imported from sigma's `rendering` subpath (not re-exported by the main bundle).
 
 ## Useful verification facts
 
@@ -150,6 +152,7 @@ package `files` and are not required by the Host half).
   active; provider metadata persists in `$DSH_HOME/storages/plaza.json`).
 - CDN probes (should be `200`, `access-control-allow-origin: *`):
   - `https://cdn.jsdelivr.net/npm/sigma@3.0.0/+esm`
+  - `https://cdn.jsdelivr.net/npm/sigma@3.0.0/rendering/dist/sigma-rendering.esm.js`
   - `https://cdn.jsdelivr.net/npm/graphology@0.25.4/+esm`
   - `https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/+esm`
   - `https://cdn.jsdelivr.net/npm/n3@2.13.12/+esm`

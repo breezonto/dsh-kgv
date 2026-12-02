@@ -130,7 +130,7 @@ window.__ModuleLoader__.load({
       // multi-select mode via the edgeReducer). The predicate + count are
       // retained so the reducer can reconstruct "pred" or "×N" on demand.
       return {
-        label: '', kind: 'direct', color: c.edge, size: 1.6, type: 'arrow',
+        label: '', kind: 'direct', color: c.edge, size: 1.2, type: 'arrow',
         relationLabel: edge.label, count: edge.count ?? 1, predicate: edge.predicate,
       }
     }
@@ -537,6 +537,16 @@ window.__ModuleLoader__.load({
 
       function settings() {
         const c = palette(nodeColors, edgeColors)
+        // Customize sigma's built-in arrow program so the arrow head is larger
+        // relative to the (now thinner) direct line, making direction readable
+        // without the arrow overwhelming the nodes.
+        const edgeProgramClasses = {}
+        if (deps !== null && typeof deps.createEdgeArrowProgram === 'function') {
+          edgeProgramClasses.arrow = deps.createEdgeArrowProgram({
+            lengthToThicknessRatio: 4,
+            widenessToThicknessRatio: 3,
+          })
+        }
         return {
           defaultNodeType: 'circle',
           defaultEdgeType: 'arrow',
@@ -549,18 +559,19 @@ window.__ModuleLoader__.load({
           edgeLabelColor: { color: c.label },
           edgeLabelSize: 11,
           edgeLabelWeight: 'bold',
-          minEdgeThickness: 1.2,
+          minEdgeThickness: 1.0,
           minCameraRatio: 0.2,
           maxCameraRatio: 6,
-          // Crisp (unfeathered) node/edge borders for a sharper look against
-          // the dark background.
-          antiAliasingFeather: 0,
+          // Feathered borders: anti-alias the node and edge edges for smoother
+          // lines (sigma's default `1`, restored from the previous `0`).
+          antiAliasingFeather: 1,
           // Reduce overlapping label clutter: a coarser label grid cell means
           // sigma keeps at most one label per 150px screen cell at the current
           // zoom (focused/selected-node labels are still forced via `forceLabel`).
           labelGridCellSize: 150,
           labelRenderedSizeThreshold: 6,
           enableEdgeEvents: false,
+          ...(Object.keys(edgeProgramClasses).length > 0 ? { edgeProgramClasses } : {}),
         }
       }
 
