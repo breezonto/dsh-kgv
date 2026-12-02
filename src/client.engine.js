@@ -198,6 +198,7 @@ window.__ModuleLoader__.load({
       let depsLoading = null
       let hovered = null
       let pinned = null
+      let viewFocus = null
       let selection = new Set()
       let forcedNodes = new Set()
       let nodeColors = normalizeNodeColors(options.colors)
@@ -241,9 +242,32 @@ window.__ModuleLoader__.load({
         return depsLoading
       }
 
+      /** Draw a white lighting halo around a node (focused-node highlight). */
+      function drawAura(context, node) {
+        const base = Number.isFinite(node.size) ? node.size : 6
+        const halo = base * 2 + 12
+        const edge = Math.max(0.05, Math.min(0.95, base / halo))
+        context.save()
+        const gradient = context.createRadialGradient(node.x, node.y, 0, node.x, node.y, halo)
+        gradient.addColorStop(0, 'rgba(255,255,255,0)')
+        gradient.addColorStop(edge, 'rgba(255,255,255,0.7)')
+        gradient.addColorStop(1, 'rgba(255,255,255,0)')
+        context.fillStyle = gradient
+        context.beginPath()
+        context.arc(node.x, node.y, halo, 0, Math.PI * 2)
+        context.fill()
+        context.restore()
+      }
+
       // Fill the hovered label's pill with the node's own color and keep the
-      // label name white (sigma's default hard-codes a white pill).
+      // label name white (sigma's default hard-codes a white pill). The focused
+      // node (view focus) instead gets a glowing aura so it is easy to spot.
       function drawNodeHover(context, node, settings) {
+        const key = node.key ?? node.id
+        if (viewFocus !== null && key === viewFocus) {
+          drawAura(context, node)
+          return
+        }
         const labelSize = settings.labelSize ?? 14
         const labelFont = settings.labelFont ?? 'Arial'
         const labelWeight = settings.labelWeight ?? 'normal'
@@ -304,6 +328,7 @@ window.__ModuleLoader__.load({
         const want = new Set()
         const focused = focusNode()
         if (focused !== null) want.add(focused)
+        if (viewFocus !== null) want.add(viewFocus)
         for (const id of selection) want.add(id)
         for (const id of forcedNodes) {
           if (!want.has(id)) { try { graph.setNodeAttribute(id, 'forceLabel', false) } catch (error) { /* noop */ } }
@@ -637,6 +662,13 @@ window.__ModuleLoader__.load({
         // node may not exist in the freshly-built graph after navigation).
         pinned = null
         hovered = null
+        // Mark the view's focus node (isFocus) so sigma draws its aura via
+        // defaultDrawNodeHover, making it easy to spot among many nodes.
+        const focusNode = (view.nodes ?? []).find((n) => n.isFocus === true)
+        viewFocus = focusNode !== undefined ? focusNode.id : null
+        if (viewFocus !== null && graph.hasNode(viewFocus)) {
+          graph.setNodeAttribute(viewFocus, 'highlighted', true)
+        }
         sigma = new deps.Sigma(graph, container, settings())
         bindEvents()
         observeResize()
@@ -674,6 +706,7 @@ window.__ModuleLoader__.load({
         graph = null
         hovered = null
         pinned = null
+        viewFocus = null
         selection = new Set()
         forcedNodes = new Set()
       }
