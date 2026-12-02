@@ -122,6 +122,17 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** Read a local File's content as UTF-8 text. */
+    function readLocalText(file) {
+      return new Promise((resolve, reject) => {
+        if (file === null || typeof FileReader === 'undefined') { reject(new Error('no file')); return }
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+        reader.onerror = () => reject(new Error('could not read file'))
+        reader.readAsText(file)
+      })
+    }
+
     /** Fetch an http(s) URL into a data URL, or resolve data URLs through. */
     async function urlToDataUrl(url) {
       const s = String(url ?? '').trim()
@@ -205,7 +216,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: single-click focus+center, double-click drill-down)
+    // (rev bump: merged URL/file source input with a browse button)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -355,7 +366,7 @@ window.__ModuleLoader__.load({
       legendGhost: 'Neighbour',
       back: 'Back',
       overview: 'Overview',
-      selectedHint: 'Click a node to focus/center it · double-click to open it · click empty space to clear',
+      selectedHint: 'Click a node to focus it · double-click to open it · click empty space to clear',
       relationshipsLabel: 'Relationships',
       clearSelection: 'Clear selection',
       selectionHint: 'Shift/Ctrl+click to select nodes · click empty space to clear',
@@ -380,9 +391,11 @@ window.__ModuleLoader__.load({
       thumbnailOffsetY: 'Offset Y',
       propsLabel: 'Properties',
       typeLabel: 'Type',
-      sourceLabel: 'RDF source URL',
+      sourceLabel: 'RDF source (URL or file)',
       formatLabel: 'Format',
       load: 'Load',
+      browse: 'Browse',
+      fileLoaded: 'Loaded from file',
       loadingAction: 'Loading…',
       example: 'Load example ontology',
       extract: 'Extract corpora',
@@ -496,6 +509,13 @@ window.__ModuleLoader__.load({
       .dsw-kgv-input, .dsw-kgv-select, .dsw-kgv-textarea { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
         font-size: 13px; line-height: 20px; padding: 4px 8px; }
+      .dsw-kgv-source-row { display: flex; align-items: center; gap: 6px; }
+      .dsw-kgv-source-row .dsw-kgv-input { flex: 1; min-width: 0; }
+      .dsw-kgv-browse { appearance: none; border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+        font-size: 13px; line-height: 20px; padding: 4px 9px; border-radius: 6px; cursor: pointer; }
+      .dsw-kgv-browse:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-browse:disabled { opacity: 0.55; cursor: default; }
       .dsw-kgv-button { appearance: none; width: 100%; border: 1px solid var(--dsw-alias-border-l2);
         background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 13px;
         line-height: 24px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
@@ -704,11 +724,6 @@ window.__ModuleLoader__.load({
         }
         setSelection([])
         setSelected(id)
-        // Single-click = focus only: highlight + center the node in the
-        // viewport, keeping the current graph and node positions fixed (no
-        // re-layout, no navigation).
-        const engine = engineRef.current
-        if (engine !== null && typeof engine.centerOnNode === 'function') engine.centerOnNode(id)
       }
 
       const dblClickRef = React.useRef(null)
@@ -962,13 +977,19 @@ window.__ModuleLoader__.load({
       const snapshot = useStore(store)
 
       const data = record ?? {}
-      const [url, setUrl] = React.useState(typeof data.url === 'string' ? data.url : DEFAULT_RDF_URL)
+      const [url, setUrl] = React.useState(() => {
+        if (typeof data.url === 'string' && data.url.trim() !== '') return data.url
+        if (typeof data.fileName === 'string' && data.fileName !== '') return data.fileName
+        return DEFAULT_RDF_URL
+      })
       const [format, setFormat] = React.useState(data.format ?? 'auto')
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState(null)
       const [corpora, setCorpora] = React.useState(null)
       const [defaultDir, setDefaultDir] = React.useState('')
       const [paletteFold, setPaletteFold] = React.useState({ node: true, edge: true })
+      const fileInputRef = React.useRef(null)
+      const fileRef = React.useRef(null)
 
       // Fetch the host's default thumbnail directory (~/.dsh/thumbnails) so the
       // field can show it as a placeholder before anything has been configured.
@@ -984,17 +1005,39 @@ window.__ModuleLoader__.load({
       const patch = (partial) => onChange({ ...data, ...partial })
 
       const load = () => {
-        const target = (url || '').trim() || DEFAULT_RDF_URL
+        const value = (url || '').trim()
         setError(null)
         setBusy(true)
-        store.load({ kind: 'url', url: target, format })
-          .then(async () => {
+
+        const finish = async (source, persistPatch) => {
+          try {
+            await store.load(source)
             const domain = await loadDomain()
             const snap = store.getSnapshot()
-            patch({ url: target, format, inline: undefined, baseIRI: undefined, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
-          })
-          .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-          .finally(() => setBusy(false))
+            patch({ ...persistPatch, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err))
+          } finally {
+            setBusy(false)
+          }
+        }
+
+        if (/^https?:\/\//i.test(value)) {
+          // http(s) URL
+          finish({ kind: 'url', url: value, format }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
+        } else if (fileRef.current !== null) {
+          // Local file picked via the browse button.
+          const file = fileRef.current
+          readLocalText(file)
+            .then((text) => {
+              const baseIRI = `file://${file.name}`
+              finish({ kind: 'text', text, baseIRI, format }, { url: '', format, inline: text, baseIRI, fileName: file.name })
+            })
+            .catch((err) => { setError(err instanceof Error ? err.message : String(err)); setBusy(false) })
+        } else {
+          // No URL and no picked file: fall back to the default demo URL.
+          finish({ kind: 'url', url: DEFAULT_RDF_URL, format }, { url: DEFAULT_RDF_URL, format, inline: undefined, baseIRI: undefined, fileName: undefined })
+        }
       }
 
       const loadExample = () => {
@@ -1007,11 +1050,21 @@ window.__ModuleLoader__.load({
             return store.load({ kind: 'text', text, baseIRI, format: 'text/n3' })
               .then(() => {
                 const snap = store.getSnapshot()
-                patch({ url: '', format: 'text/n3', inline: text, baseIRI, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+                patch({ url: '', format: 'text/n3', inline: text, baseIRI, fileName: undefined, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
               })
           })
           .catch((err) => setError(err instanceof Error ? err.message : String(err)))
           .finally(() => setBusy(false))
+      }
+
+      const onPickFile = (event) => {
+        const file = event.target.files && event.target.files[0]
+        if (!file) return
+        // Retain the File object and put its name into the source field; the
+        // actual text is read when the user clicks Load.
+        fileRef.current = file
+        setUrl(file.name)
+        event.target.value = ''
       }
 
       const extract = () => {
@@ -1104,15 +1157,25 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'dsw-kgv-hint' }, `${en.thumbnailsDirDefaultHint} ${defaultDir}`)
             : null),
         status === 'error' ? h('div', { className: 'dsw-kgv-hint' }, en.errorHint) : null,
-        typeof data.inline === 'string' && data.inline.trim() !== ''
-          ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)
-          : null,
+        typeof data.fileName === 'string' && data.fileName !== ''
+          ? h('div', { className: 'dsw-kgv-hint' }, `${en.fileLoaded}: ${data.fileName}`)
+          : (typeof data.inline === 'string' && data.inline.trim() !== ''
+              ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)
+              : null),
         h('div', { className: 'dsw-kgv-field' },
           h('label', { className: 'dsw-kgv-label' }, en.sourceLabel),
-          h('input', {
-            type: 'url', className: 'dsw-kgv-input', value: url, placeholder: 'https://…/graph.ttl',
-            onChange: (event) => setUrl(event.target.value),
-          }),
+          h('div', { className: 'dsw-kgv-source-row' },
+            h('input', {
+              type: 'text', className: 'dsw-kgv-input', value: url,
+              placeholder: 'https://…/graph.ttl or local file',
+              onChange: (event) => setUrl(event.target.value),
+            }),
+            h('button', {
+              type: 'button', className: 'dsw-kgv-browse', title: en.browse,
+              disabled: busy,
+              onClick: () => { if (fileInputRef.current !== null) fileInputRef.current.click() },
+            }, '📁'),
+          ),
         ),
         h('div', { className: 'dsw-kgv-field' },
           h('label', { className: 'dsw-kgv-label' }, en.formatLabel),
@@ -1123,6 +1186,11 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: load }, busy ? en.loadingAction : en.load),
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: loadExample }, en.example),
         ),
+        h('input', {
+          ref: fileInputRef, type: 'file',
+          accept: '.ttl,.n3,.nt,.rdf,.trig,.turtle,.jsonld,text/turtle,text/n3,application/n-triples,application/rdf+xml',
+          style: { display: 'none' }, disabled: busy, onChange: onPickFile,
+        }),
         error !== null ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, `${en.loadFailed}: ${error}`) : null,
 
         h('div', { className: 'dsw-kgv-stats' },

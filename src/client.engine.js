@@ -607,23 +607,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /**
-       * Center a node in the viewport by panning the camera to its current
-       * (framed-graph) position, keeping the zoom/angle and all node positions
-       * unchanged. Used by single-click focus so the layout never re-runs.
-       */
-      function centerOnNode(nodeId) {
-        if (sigma === null || graph === null || !graph.hasNode(nodeId)) return
-        let data
-        try { data = sigma.getNodeDisplayData(nodeId) } catch (error) { return }
-        if (data === undefined || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return
-        try {
-          const camera = sigma.getCamera()
-          const state = camera.getState()
-          camera.animate({ ...state, x: data.x, y: data.y }, { duration: 300, easing: 'quadraticInOut' })
-        } catch (error) { /* noop */ }
-      }
-
       function observeResize() {
         if (typeof window.ResizeObserver !== 'function' || container === null) return
         if (resizeObserver === null) {
@@ -695,7 +678,7 @@ window.__ModuleLoader__.load({
         forcedNodes = new Set()
       }
 
-      return { render, fit, centerOnNode, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
+      return { render, fit, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }

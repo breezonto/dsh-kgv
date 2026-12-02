@@ -77,10 +77,10 @@ package `files` and are not required by the Host half).
    The Tim Berners-Lee demo thumbnail is seeded once: it is downloaded, cached
    into the **Thumbnails directory**, and persisted as a normal (removable)
    record entry.
-3. **Single-click** a node focuses and centers it (highlight + pan, node
-   positions stay fixed); **double-click** a class drills into its **instances**
-   (blue) and boundary classes, and double-click an instance opens its
-   **neighbourhood** (multi-hop, light edges on the dark background).
+3. **Single-click** a node focuses it (highlight, node positions stay fixed);
+   **double-click** a class drills into its **instances** (blue) and boundary
+   classes, and double-click an instance opens its **neighbourhood** (multi-hop,
+   light edges on the dark background).
 4. Set **Display → Max hops** in the editor to expand more/fewer relationship
    hops; double-click a ghost neighbour to expand one more hop; use the
    breadcrumb / back button to navigate up.
