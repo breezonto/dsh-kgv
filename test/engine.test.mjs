@@ -86,6 +86,14 @@ test('normalizeEdgeColors merges valid overrides onto fixed defaults', () => {
   assert.equal(merged.hierarchy, engine.DEFAULT_EDGE_COLORS.hierarchy)
 })
 
+test('palette resolves theme label tokens with dark-theme fallbacks (no DOM)', () => {
+  // `readToken` has no `document` in Node, so it returns the light-on-dark
+  // fallbacks; the browser resolves the live `--dsw-alias-label-*` tokens.
+  const p = engine.palette()
+  assert.equal(p.label, '#e8edf5')
+  assert.equal(p.muted, '#94a3b8')
+})
+
 // --- Label collision-avoidance geometry -------------------------------------
 
 test('rectOverlapsCircle detects circle/rect intersection', () => {

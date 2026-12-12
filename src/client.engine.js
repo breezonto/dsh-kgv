@@ -137,10 +137,14 @@ window.__ModuleLoader__.load({
 
     function palette(nodeColors = DEFAULT_NODE_COLORS, edgeColors = DEFAULT_EDGE_COLORS) {
       return {
-        // Text is hard-coded light: the user's background is deep dark gray, so
-        // labels stay high-contrast regardless of theme tokens.
-        label: '#e8edf5',
-        muted: '#94a3b8',
+        // Text color follows the active theme. The DSH label tokens flip with
+        // `body[data-ds-dark-theme]`, so resolve them at render time — sigma.js
+        // colors must be concrete, not CSS custom properties. The palette is
+        // rebuilt on theme flip via the re-render observer in `client.js`.
+        // Fallbacks are the dark-theme light-on-dark values, also used when no
+        // DOM is present (Node tests).
+        label: readToken('--dsw-alias-label-primary', '#e8edf5'),
+        muted: readToken('--dsw-alias-label-secondary', '#94a3b8'),
         class: nodeColors.class,
         resource: nodeColors.resource,
         blank: nodeColors.blank,
