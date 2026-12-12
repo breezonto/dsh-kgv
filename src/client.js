@@ -257,6 +257,17 @@ window.__ModuleLoader__.load({
       return `url\u0000${source.url}\u0000${source.format ?? 'auto'}`
     }
 
+    /** Domain-independent source key from a persisted record (for viewState tagging). */
+    function sourceKeyFor(data) {
+      if (typeof data.inline === 'string' && data.inline.trim() !== '') {
+        return sourceKey({ kind: 'text', text: data.inline, format: data.format ?? 'auto', baseIRI: data.baseIRI })
+      }
+      if (typeof data.url === 'string' && data.url.trim() !== '') {
+        return sourceKey({ kind: 'url', url: data.url.trim(), format: data.format ?? 'auto' })
+      }
+      return ''
+    }
+
     function ontologyLabel(ontology, id) {
       if (ontology.labels.has(id)) return ontology.labels.get(id)
       const node = ontology.nodeById.get(id)
@@ -631,7 +642,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     // Canvas
     // ---------------------------------------------------------------------
-    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, registerCapture }) {
+    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, registerCapture, registerSerialize }) {
       const store = getStore(providerId)
       const snapshot = useStore(store)
 
@@ -659,6 +670,22 @@ window.__ModuleLoader__.load({
       const thumbnails = normalizeThumbnails(data.nodeThumbnails)
       const thumbnailsRef = React.useRef(thumbnails)
       thumbnailsRef.current = thumbnails
+
+      // Expose the current configuration (the persisted record plus the live
+      // navigation viewState) to Plaza's "Save configuration" button.
+      const serializeRef = React.useRef(null)
+      serializeRef.current = () => ({ ...data, viewState: store.getSnapshot().viewState })
+      React.useEffect(() => {
+        if (typeof registerSerialize !== 'function') return
+        registerSerialize(() => serializeRef.current())
+        return () => registerSerialize(null)
+      }, [registerSerialize])
+
+      // Persist the current navigation (viewState) into the record, tagged with
+      // its source key so a reload can restore it only for the same source.
+      const persistViewState = (next) => {
+        onChange({ ...data, viewState: next, viewStateSource: sourceKeyFor(data) })
+      }
 
       // Create the engine once (the engine seam is behind `loadEngineApi`).
       React.useEffect(() => {
@@ -726,6 +753,15 @@ window.__ModuleLoader__.load({
               if (cancelled) return
               setSelection([])
               let next = data
+              // Restore the persisted navigation (viewState) when the source is
+              // unchanged from the one it was saved for — i.e. after a page
+              // reload. A source change intentionally leaves the view at the top.
+              if (hasSource(data)) {
+                const saved = data.viewState
+                if (saved !== null && typeof saved === 'object' && data.viewStateSource === sourceKey(source)) {
+                  store.setViewState({ ...DEFAULT_VIEW_STATE(), ...saved })
+                }
+              }
               // First auto-load (no persisted source): persist the summary so
               // Extract corpora and the host transform work immediately.
               if (!hasSource(data)) {
@@ -810,6 +846,7 @@ window.__ModuleLoader__.load({
         if (node !== undefined) {
           const next = domain.semantic.advanceFocus(snap.kg, snap.ontology, snap.viewState, node)
           store.setViewState(next)
+          persistViewState(next)
         }
         setSelected(id)
         setSelection([])
@@ -876,18 +913,17 @@ window.__ModuleLoader__.load({
         const domain = domainRef.current
         const snap = store.getSnapshot()
         if (domain !== null && snap.kg !== null && snap.ontology !== null) {
-          store.setViewState(domain.semantic.goUp(snap.kg, snap.ontology, snap.viewState))
+          const next = domain.semantic.goUp(snap.kg, snap.ontology, snap.viewState)
+          store.setViewState(next)
+          persistViewState(next)
         }
       }
 
       const goTo = (crumb) => {
         setSelection([])
-        store.setViewState((vs) => ({
-          ...vs,
-          level: crumb.level,
-          focusId: crumb.id,
-          maxHops: DEFAULT_HOPS,
-        }))
+        const next = { ...store.getSnapshot().viewState, level: crumb.level, focusId: crumb.id, maxHops: DEFAULT_HOPS }
+        store.setViewState(next)
+        persistViewState(next)
       }
 
       const kg = snapshot.kg
@@ -1116,6 +1152,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       const patch = (partial) => onChange({ ...data, ...partial })
+      const persistViewState = (next) => onChange({ ...data, viewState: next, viewStateSource: sourceKeyFor(data) })
 
       const load = () => {
         const value = (url || '').trim()
@@ -1199,12 +1236,19 @@ window.__ModuleLoader__.load({
         : []
       const filter = snapshot.viewState.filter ?? {}
 
-      const setFilter = (partial) => store.setViewState((vs) => ({ ...vs, filter: { ...(vs.filter ?? {}), ...partial } }))
+      const setFilter = (partial) => {
+        const vs = store.getSnapshot().viewState
+        const next = { ...vs, filter: { ...(vs.filter ?? {}), ...partial } }
+        store.setViewState(next)
+        persistViewState(next)
+      }
 
       const setMaxHops = (value) => {
         const parsed = Number.parseInt(value, 10)
         const hops = Number.isFinite(parsed) ? clamp(parsed, 1, MAX_HOPS) : DEFAULT_HOPS
-        store.setViewState((vs) => ({ ...vs, maxHops: hops }))
+        const next = { ...store.getSnapshot().viewState, maxHops: hops }
+        store.setViewState(next)
+        persistViewState(next)
       }
 
       const effectiveNodeColors = mergeNodeColors(data.nodeColors)
@@ -1320,7 +1364,14 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dsw-kgv-hint' },
                       `${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount} · ${en.propertiesLabel}: ${ontology.stats.propertyCount}`),
                     h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.hierarchyLabel),
-                    h(ClassTree, { ontology, onFocus: (id) => store.setViewState({ level: 'class', focusId: id, maxHops: DEFAULT_HOPS, filter: filter ?? {} }) })),
+                    h(ClassTree, {
+                      ontology,
+                      onFocus: (id) => {
+                        const next = { level: 'class', focusId: id, maxHops: DEFAULT_HOPS, filter: filter ?? {} }
+                        store.setViewState(next)
+                        persistViewState(next)
+                      },
+                    })),
             )
           : null,
 
