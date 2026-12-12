@@ -216,7 +216,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: theme-aware graph label text color)
+    // (rev bump: remember last navigation across re-entry)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -289,6 +289,7 @@ window.__ModuleLoader__.load({
 
     function createStore() {
       let state = { status: 'idle', error: null, kg: null, ontology: null, viewState: DEFAULT_VIEW_STATE() }
+      let loadedKey = null
       const listeners = new Set()
 
       function set(patch) {
@@ -304,6 +305,13 @@ window.__ModuleLoader__.load({
 
       async function load(source) {
         const key = sourceKey(source)
+        // Re-entering the same source keeps the current graph and navigation
+        // (viewState) instead of resetting to the overview. A source change or a
+        // first load falls through and resets the view as before.
+        if (key === loadedKey && state.kg !== null) {
+          return { kg: state.kg, ontology: state.ontology }
+        }
+        loadedKey = key
         if (domainCache.has(key)) {
           const cached = domainCache.get(key)
           set({ status: 'ready', error: null, kg: cached.kg, ontology: cached.ontology })
@@ -452,7 +460,10 @@ window.__ModuleLoader__.load({
     // Styles
     // ---------------------------------------------------------------------
     const styles = h('style', null, `
-      .dsw-kgv-canvas { position: absolute; inset: 0; overflow: hidden; }
+      .dsw-kgv-canvas { position: absolute; inset: 0; overflow: hidden;
+        background-color: var(--dsw-alias-bg-layer-1);
+        background-image: radial-gradient(circle, var(--dsw-alias-border-l2) 1px, transparent 1px);
+        background-size: 24px 24px; }
       .dsw-kgv-canvas-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
       .dsw-kgv-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         padding: 24px; text-align: center; font-size: 13px; color: var(--dsw-alias-label-secondary);
@@ -629,6 +640,7 @@ window.__ModuleLoader__.load({
       const domainRef = React.useRef(null)
       const viewRef = React.useRef(null)
       const [engineReady, setEngineReady] = React.useState(false)
+      const [domainReady, setDomainReady] = React.useState(false)
       const [viewMeta, setViewMeta] = React.useState(null)
       const [selected, setSelected] = React.useState(null)
       const [selection, setSelection] = React.useState([])
@@ -689,13 +701,26 @@ window.__ModuleLoader__.load({
         if (engine !== null) engine.setThumbnails(thumbnails)
       }, [data.nodeThumbnails])
 
-      // Load the source whenever the persisted record changes.
+      // Load the source whenever the persisted record changes (or the tab's
+      // record finishes loading). `status` reflects Plaza's record load, so we
+      // wait for 'ready' before acting: during panel/tab re-entry the record is
+      // briefly null ('loading'), and acting then would wrongly treat an
+      // existing tab as a freshly created one and reset its navigation.
       React.useEffect(() => {
+        if (status !== 'ready') return
         let cancelled = false
         loadDomain().then((domain) => {
           if (cancelled) return
           domainRef.current = domain
+          setDomainReady(true)
           const source = resolveSource(data, domain)
+          // A freshly created tab has no persisted source, so start from the
+          // top view. This also covers the delete-tab + re-add case (the record
+          // is recreated empty), while re-entering an existing tab keeps its
+          // last navigation via the store's same-source short-circuit.
+          if (!hasSource(data)) {
+            store.setViewState(DEFAULT_VIEW_STATE())
+          }
           store.load(source)
             .then(async () => {
               if (cancelled) return
@@ -716,7 +741,7 @@ window.__ModuleLoader__.load({
             .catch(() => { /* status shown from the store snapshot */ })
         }).catch((error) => console.error('dsh-kgv: domain load failed', error))
         return () => { cancelled = true }
-      }, [data.url, data.format, data.inline])
+      }, [status, data.url, data.format, data.inline])
 
       // Recompute + re-render the current view when kg/viewState change.
       const renderRef = React.useRef(null)
@@ -735,9 +760,9 @@ window.__ModuleLoader__.load({
       }
 
       React.useEffect(() => {
-        if (!engineReady) return
+        if (!engineReady || !domainReady) return
         void renderRef.current().catch((error) => console.error('dsh-kgv: render failed', error))
-      }, [snapshot.kg, snapshot.viewState, snapshot.ontology, engineReady])
+      }, [snapshot.kg, snapshot.viewState, snapshot.ontology, engineReady, domainReady])
 
       // Sync the multi-selection to the engine (highlight + relationship labels).
       React.useEffect(() => {
