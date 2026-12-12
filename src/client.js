@@ -52,6 +52,15 @@ window.__ModuleLoader__.load({
     const MAX_RENDER_NODES = 500
     const DEFAULT_HOPS = 2
     const MAX_HOPS = 6
+    // Cap the class-hierarchy tree in the editor so very large ontologies
+    // (e.g. NCIt, ~300k classes) do not render hundreds of thousands of DOM
+    // rows and crash the panel.
+    const CLASS_TREE_MAX_ITEMS = 2000
+    const CLASS_TREE_MAX_DEPTH = 40
+    // Browser FileReader / V8 strings cannot hold arbitrarily large files
+    // (V8 caps strings near 512 MiB). Reject local files above this size with a
+    // clear message instead of reading them and falling back to the demo data.
+    const MAX_FILE_SIZE = 200 * 1024 * 1024 // 200 MiB
 
     // Default node-fill colors (keep in sync with DEFAULT_NODE_COLORS in
     // src/client.engine.js). The user can override these in the editor's
@@ -216,7 +225,7 @@ window.__ModuleLoader__.load({
     // NOTE: package-local chunks are cache-busted by the *entry* rev (this
     // file). When you change any `client.*.js` chunk, also touch this file so
     // the entry rev bumps and the browser refetches the changed chunk.
-    // (rev bump: remember last navigation across re-entry)
+    // (rev bump: reject oversized local files with a clear error)
     const chunkCache = new Map()
     function loadChunk(name) {
       if (!chunkCache.has(name)) chunkCache.set(name, require.async(`./client.${name}.js`))
@@ -230,7 +239,7 @@ window.__ModuleLoader__.load({
           const rdf = await loadChunk('rdf')
           const ontology = await loadChunk('ontology')
           const semantic = await loadChunk('semantic')
-          const parser = rdf.createRdfParsers(() => import(rdf.N3_URL)).n3
+          const parser = rdf.createRdfParsers(() => import(rdf.N3_URL), () => import(rdf.RDFXML_URL))
           return { rdf, ontology, semantic, parser }
         })().catch((error) => { domainPromise = null; throw error })
       }
@@ -426,6 +435,8 @@ window.__ModuleLoader__.load({
       load: 'Load',
       browse: 'Browse',
       fileLoaded: 'Loaded from file',
+      fileTooLarge: (size, max) => `File is too large (${size} MiB). The maximum supported size is ${max} MiB — please load a smaller or trimmed export.`,
+      invalidSource: 'Enter an http(s) URL, or pick a local file with the 📁 button. The browser cannot read a filesystem path directly.',
       loadingAction: 'Loading…',
       example: 'Load example ontology',
       extract: 'Extract corpora',
@@ -435,9 +446,10 @@ window.__ModuleLoader__.load({
       summaryLabel: 'Graph summary',
       noSummary: 'Load a source to see its summary.',
       errorHint: 'The persisted record could not be loaded; edits will overwrite it.',
-      formatAuto: 'Auto-detect (Turtle / N3 / N-Triples)',
+      formatAuto: 'Auto-detect (Turtle / N3 / N-Triples / RDF/XML)',
       formatN3: 'Turtle / N3',
       formatNTriples: 'N-Triples',
+      formatRdfXml: 'RDF/XML (.owl, .rdf)',
       entitiesLabel: 'Entities',
       relationsLabel: 'Relations',
       literalsLabel: 'Literal values',
@@ -447,6 +459,7 @@ window.__ModuleLoader__.load({
       ontologyLabel: 'Ontology',
       hierarchyLabel: 'Class hierarchy',
       noClasses: 'No ontology classes detected in this source.',
+      hierarchyTruncated: (total, shown) => `Showing the first ${shown} of ${total} classes (too many to list fully).`,
       members: (n) => `${n} member${n === 1 ? '' : 's'}`,
       filtersLabel: 'Semantic filters',
       filterClass: 'Class',
@@ -465,6 +478,7 @@ window.__ModuleLoader__.load({
       { value: 'auto', label: en.formatAuto },
       { value: 'text/n3', label: en.formatN3 },
       { value: 'application/n-triples', label: en.formatNTriples },
+      { value: 'application/rdf+xml', label: en.formatRdfXml },
     ]
 
     // ---------------------------------------------------------------------
@@ -1184,9 +1198,15 @@ window.__ModuleLoader__.load({
               finish({ kind: 'text', text, baseIRI, format }, { url: '', format, inline: text, baseIRI, fileName: file.name })
             })
             .catch((err) => { setError(err instanceof Error ? err.message : String(err)); setBusy(false) })
-        } else {
+        } else if (value === '') {
           // No URL and no picked file: fall back to the default demo URL.
           finish({ kind: 'url', url: DEFAULT_RDF_URL, format }, { url: DEFAULT_RDF_URL, format, inline: undefined, baseIRI: undefined, fileName: undefined })
+        } else {
+          // A non-empty value that is neither an http(s) URL nor a picked file
+          // (e.g. a filesystem path). The browser cannot read that directly, so
+          // report it instead of silently loading the demo data.
+          setError(en.invalidSource)
+          setBusy(false)
         }
       }
 
@@ -1209,12 +1229,21 @@ window.__ModuleLoader__.load({
 
       const onPickFile = (event) => {
         const file = event.target.files && event.target.files[0]
+        event.target.value = ''
         if (!file) return
+        // Guard against oversized files: the browser (FileReader + V8 strings)
+        // cannot reliably hold a multi-hundred-MiB document, and reading it
+        // would fail or silently fall back to the demo data.
+        if (typeof file.size === 'number' && file.size > MAX_FILE_SIZE) {
+          setError(en.fileTooLarge(Math.round(file.size / 1048576), Math.round(MAX_FILE_SIZE / 1048576)))
+          fileRef.current = null
+          return
+        }
         // Retain the File object and put its name into the source field; the
         // actual text is read when the user clicks Load.
         fileRef.current = file
         setUrl(file.name)
-        event.target.value = ''
+        setError(null)
       }
 
       const extract = () => {
@@ -1345,7 +1374,7 @@ window.__ModuleLoader__.load({
         ),
         h('input', {
           ref: fileInputRef, type: 'file',
-          accept: '.ttl,.n3,.nt,.rdf,.trig,.turtle,.jsonld,text/turtle,text/n3,application/n-triples,application/rdf+xml',
+          accept: '.ttl,.n3,.nt,.owl,.rdf,.trig,.turtle,.jsonld,text/turtle,text/n3,application/n-triples,application/rdf+xml,application/owl+xml',
           style: { display: 'none' }, disabled: busy, onChange: onPickFile,
         }),
         error !== null ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, `${en.loadFailed}: ${error}`) : null,
@@ -1364,6 +1393,9 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dsw-kgv-hint' },
                       `${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount} · ${en.propertiesLabel}: ${ontology.stats.propertyCount}`),
                     h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.hierarchyLabel),
+                    ontology.stats.classCount > CLASS_TREE_MAX_ITEMS
+                      ? h('div', { className: 'dsw-kgv-hint' }, en.hierarchyTruncated(ontology.stats.classCount, CLASS_TREE_MAX_ITEMS))
+                      : null,
                     h(ClassTree, {
                       ontology,
                       onFocus: (id) => {
@@ -1455,26 +1487,35 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ClassTree({ ontology, onFocus, depth = 0 }) {
+    function ClassTree({ ontology, onFocus }) {
+      const budget = { remaining: CLASS_TREE_MAX_ITEMS }
       const roots = [...ontology.classIds]
         .filter((id) => !(ontology.subclassOf.get(id)?.size > 0))
         .sort()
-      return h('ul', { className: 'dsw-kgv-tree' },
-        roots.map((id) => h(ClassTreeItem, { key: id, id, ontology, onFocus, depth })),
-      )
+      const items = []
+      for (const id of roots) {
+        if (budget.remaining <= 0) break
+        items.push(h(ClassTreeItem, { key: id, id, ontology, onFocus, depth: 0, budget }))
+      }
+      return h('ul', { className: 'dsw-kgv-tree' }, items)
     }
 
-    function ClassTreeItem({ id, ontology, onFocus, depth }) {
+    function ClassTreeItem({ id, ontology, onFocus, depth, budget }) {
+      budget.remaining -= 1
       const children = ontology.superclassOf.get(id)
       const memberCount = ontology.instancesOf.get(id)?.size ?? 0
+      const kids = []
+      if (depth < CLASS_TREE_MAX_DEPTH && children !== undefined && children.size > 0 && budget.remaining > 0) {
+        for (const child of [...children].sort()) {
+          if (budget.remaining <= 0) break
+          kids.push(h(ClassTreeItem, { key: child, id: child, ontology, onFocus, depth: depth + 1, budget }))
+        }
+      }
       return h('li', null,
         h('button', { type: 'button', className: 'dsw-kgv-tree-row', style: { paddingLeft: `${6 + depth * 12}px` }, onClick: () => onFocus(id) },
           h('span', null, ontologyLabel(ontology, id)),
           h('span', { className: 'dsw-kgv-tree-count' }, en.members(memberCount))),
-        children !== undefined && children.size > 0
-          ? h('ul', { className: 'dsw-kgv-tree' },
-              [...children].sort().map((child) => h(ClassTreeItem, { key: child, id: child, ontology, onFocus, depth: depth + 1 })))
-          : null,
+        kids.length > 0 ? h('ul', { className: 'dsw-kgv-tree' }, kids) : null,
       )
     }
 

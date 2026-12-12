@@ -18,6 +18,9 @@ window.__ModuleLoader__.load({
     // Constants
     // ---------------------------------------------------------------------
     const N3_URL = 'https://cdn.jsdelivr.net/npm/n3@2.13.12/+esm'
+    // Streaming RDF/XML parser for `.owl` / `.rdf` documents (OWL ontologies
+    // serialized as RDF/XML, which N3.js cannot parse).
+    const RDFXML_URL = 'https://cdn.jsdelivr.net/npm/rdfxml-streaming-parser@2.4.0/+esm'
     // Tim Berners-Lee's FOAF card — a small, real, CORS-enabled RDF document.
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
 
@@ -130,10 +133,15 @@ window.__ModuleLoader__.load({
     }
 
     function detectFormat(text, requested) {
+      if (requested === 'application/rdf+xml') return 'application/rdf+xml'
       if (requested === 'application/n-triples') return 'application/n-triples'
       if (requested === 'text/n3') return 'text/n3'
+      const sample = String(text ?? '')
+      // RDF/XML (`.owl` / `.rdf`): an XML declaration, an RDF root element, an
+      // RDF namespace declaration, or an OWL ontology element.
+      if (/<\?xml\b/i.test(sample) || /<rdf:RDF\b/i.test(sample) || /xmlns:rdf=/i.test(sample) || /<owl:Ontology\b/i.test(sample)) return 'application/rdf+xml'
       // Auto-detect: N-Triples starts with `<subject> <predicate> <object>`.
-      for (const raw of String(text ?? '').split('\n')) {
+      for (const raw of sample.split('\n')) {
         const line = raw.trim()
         if (line === '' || line.startsWith('#')) continue
         return /^<\S+>\s+<\S+>\s+[<"_:]/.test(line) ? 'application/n-triples' : 'text/n3'
@@ -241,9 +249,60 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Build the parser registry from one injected N3 loader. */
-    function createRdfParsers(loadN3) {
-      return { n3: createN3RdfParser({ load: loadN3 }) }
+    /** Build the parser registry from injected N3 + RDF/XML loaders. */
+    function createRdfXmlParser(options = {}) {
+      const load = options.load
+      let mod = null
+      let loading = null
+      function ensureLoaded() {
+        if (typeof load !== 'function') {
+          return Promise.reject(new Error('dsh-kgv: rdfxml parser has no module loader'))
+        }
+        if (loading === null) {
+          loading = Promise.resolve()
+            .then(load)
+            .then((m) => { mod = m; return m })
+            .catch((error) => { loading = null; throw error })
+        }
+        return loading
+      }
+      return {
+        async parse(text, parseOptions = {}) {
+          const m = await ensureLoaded()
+          const RdfXmlParser = (m && (m.RdfXmlParser || (m.default && m.default.RdfXmlParser))) || null
+          if (typeof RdfXmlParser !== 'function') throw new Error('dsh-kgv: RDF/XML parser is unavailable')
+          const quads = []
+          await new Promise((resolve, reject) => {
+            let parser
+            try {
+              parser = new RdfXmlParser({ baseIRI: parseOptions.baseIRI, trackPosition: true })
+            } catch (error) { reject(error); return }
+            parser.on('data', (quad) => quads.push(quad))
+            parser.on('end', () => resolve())
+            parser.on('error', (error) => reject(error))
+            parser.write(text)
+            parser.end()
+          })
+          return buildKnowledgeGraph(quads)
+        },
+      }
+    }
+
+    /** Build a format-dispatching parser registry from injected loaders. */
+    function createRdfParsers(loadN3, loadRdfXml) {
+      const n3 = createN3RdfParser({ load: loadN3 })
+      const rdfxml = createRdfXmlParser({ load: loadRdfXml })
+      const dispatch = {
+        n3,
+        rdfxml,
+        // Route RDF/XML to the streaming parser, everything else to N3.js.
+        async parse(text, parseOptions = {}) {
+          const format = detectFormat(text, parseOptions.format)
+          if (format === 'application/rdf+xml') return rdfxml.parse(text, parseOptions)
+          return n3.parse(text, parseOptions)
+        },
+      }
+      return dispatch
     }
 
     /** Fetch an RDF document and parse it through the supplied parser. */
@@ -265,6 +324,7 @@ window.__ModuleLoader__.load({
 
     return {
       N3_URL,
+      RDFXML_URL,
       DEFAULT_RDF_URL,
       EXAMPLE_ONTOLOGY_BASE,
       EXAMPLE_ONTOLOGY_TTL,
@@ -278,6 +338,7 @@ window.__ModuleLoader__.load({
       termId,
       buildKnowledgeGraph,
       createN3RdfParser,
+      createRdfXmlParser,
       createRdfParsers,
       fetchRdf,
       parseRdfText,

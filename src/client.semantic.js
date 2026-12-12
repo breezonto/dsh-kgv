@@ -23,6 +23,9 @@ window.__ModuleLoader__.load({
     const DEFAULT_MAX_NODES = 400
     const DEFAULT_HOPS = 2
     const MAX_HOPS = 6
+    // Cap the persisted ontology summary so very large ontologies (e.g. NCIt,
+    // ~300k classes) do not produce a multi-megabyte record or a slow sort.
+    const MAX_SUMMARY_CLASSES = 1000
 
     // ---------------------------------------------------------------------
     // Helpers
@@ -424,16 +427,20 @@ window.__ModuleLoader__.load({
 
     /** Editor-facing ontology summary (classes with member counts). */
     function ontologySummary(ontology) {
+      const classes = [...ontology.classIds]
+        .map((id) => ({
+          id,
+          label: labelOf(ontology, id),
+          memberCount: ontology.instancesOf.get(id)?.size ?? 0,
+          subclassCount: ontology.superclassOf.get(id)?.size ?? 0,
+        }))
+        .sort((a, b) => b.memberCount - a.memberCount || a.label.localeCompare(b.label))
       return {
         stats: ontology.stats,
-        classes: [...ontology.classIds]
-          .map((id) => ({
-            id,
-            label: labelOf(ontology, id),
-            memberCount: ontology.instancesOf.get(id)?.size ?? 0,
-            subclassCount: ontology.superclassOf.get(id)?.size ?? 0,
-          }))
-          .sort((a, b) => b.memberCount - a.memberCount || a.label.localeCompare(b.label)),
+        classes: classes.slice(0, MAX_SUMMARY_CLASSES),
+        // Keep the true totals in `stats`; `truncatedClasses` marks that the
+        // persisted `classes` list is a subset of a much larger ontology.
+        truncatedClasses: classes.length > MAX_SUMMARY_CLASSES,
       }
     }
 

@@ -20,6 +20,13 @@ test('detectFormat picks n-triples vs n3', () => {
   assert.equal(rdf.detectFormat('anything', 'text/n3'), 'text/n3')
 })
 
+test('detectFormat recognizes RDF/XML (.owl / .rdf)', () => {
+  assert.equal(rdf.detectFormat('<?xml version="1.0"?>\n<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>', 'auto'), 'application/rdf+xml')
+  assert.equal(rdf.detectFormat('<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"></rdf:RDF>', 'auto'), 'application/rdf+xml')
+  assert.equal(rdf.detectFormat('<owl:Ontology rdf:about="http://example.org/onto"/>', 'auto'), 'application/rdf+xml')
+  assert.equal(rdf.detectFormat('<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"></rdf:RDF>', 'application/rdf+xml'), 'application/rdf+xml')
+})
+
 test('prettify maps known namespaces and falls back to the local name', () => {
   assert.equal(rdf.prettify(`${ex}alice`), 'uni:alice')
   assert.equal(rdf.prettify(`${rdfs}label`), 'rdfs:label')
@@ -97,4 +104,37 @@ test('createN3RdfParser parses Turtle through an injected n3 module', async () =
 
 test('parseRdfText rejects when no parser is supplied', async () => {
   await assert.rejects(() => rdf.parseRdfText('@prefix : <x>.', 'auto', {}), /RdfParser/)
+})
+
+test('createRdfXmlParser parses RDF/XML through an injected module', async () => {
+  const mod = await import('rdfxml-streaming-parser')
+  const parser = rdf.createRdfXmlParser({ load: () => Promise.resolve(mod) })
+
+  const xml = [
+    '<?xml version="1.0"?>',
+    '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:foaf="http://xmlns.com/foaf/0.1/">',
+    '  <foaf:Person rdf:about="http://example.org/alice">',
+    '    <foaf:name>Alice</foaf:name>',
+    '    <foaf:knows rdf:resource="http://example.org/bob"/>',
+    '  </foaf:Person>',
+    '</rdf:RDF>',
+  ].join('\n')
+
+  const kg = await parser.parse(xml, { format: 'application/rdf+xml', baseIRI: 'http://example.org/' })
+  const alice = kg.nodes.find((n) => n.id === 'http://example.org/alice')
+  assert.ok(alice)
+  assert.ok(alice.props.some((p) => p.label === 'foaf:name' && p.value === 'Alice'))
+  const knows = kg.edges.find((e) => e.source === 'http://example.org/alice' && e.predicate === 'http://xmlns.com/foaf/0.1/knows')
+  assert.ok(knows)
+  assert.equal(knows.target, 'http://example.org/bob')
+})
+
+test('createRdfParsers dispatches RDF/XML to the rdfxml parser', async () => {
+  const n3 = await import('n3')
+  const rdfxml = await import('rdfxml-streaming-parser')
+  const parsers = rdf.createRdfParsers(() => Promise.resolve(n3), () => Promise.resolve(rdfxml))
+
+  const xml = '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:foaf="http://xmlns.com/foaf/0.1/"><foaf:Person rdf:about="http://example.org/bob"><foaf:name>Bob</foaf:name></foaf:Person></rdf:RDF>'
+  const kg = await parsers.parse(xml, { format: 'auto', baseIRI: 'http://example.org/' })
+  assert.ok(kg.nodes.some((n) => n.id === 'http://example.org/bob'))
 })

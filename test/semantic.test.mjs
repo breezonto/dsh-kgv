@@ -215,3 +215,20 @@ test('render cap keeps the focus node and truncates large views', () => {
   assert.ok(view.nodes.length <= 100)
   assert.ok(view.nodes.some((n) => n.id === `${e}center`))
 })
+
+test('ontologySummary caps the classes list for very large ontologies', () => {
+  const { ex: e } = NS
+  const N = 1005
+  const quads = []
+  for (let i = 0; i < N; i += 1) quads.push(quad(named(`${e}C${i}`), named(`${rdfNs}type`), named(`${owl}Class`)))
+
+  const bigKg = rdf.buildKnowledgeGraph(quads)
+  const bigOntology = ontologyMod.buildOntology(bigKg)
+  const summary = semantic.ontologySummary(bigOntology)
+
+  assert.equal(bigOntology.stats.classCount, N)
+  assert.equal(summary.truncatedClasses, true)
+  assert.equal(summary.classes.length, 1000)
+  // The full total is preserved on `stats`, not on the truncated list.
+  assert.equal(summary.stats.classCount, N)
+})
