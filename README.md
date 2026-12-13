@@ -1,6 +1,7 @@
 # dsh-kgv
 
 ![The Example of Knowledge Graph View](./assets/main-figure-1.png)
+![The example of NCIT](./assets/ncit-figure.png)
 
 Ontology-driven knowledge-graph visualization and management for
 [dsh-plaza](../dsh-plaza/README.md).
@@ -32,8 +33,8 @@ view.
     frontier for progressive expansion.
 - **Focus + context and filtering** — click to drill down, a breadcrumb to go
   back up, and class / relation / label filters.
-- **Coordinated views** — the graph canvas, a class-hierarchy tree, and an
-  entity inspector, all driven by one per-tab store.
+- **Coordinated views** — the graph canvas and an entity inspector, both driven
+  by one per-tab store.
 - **Performance-aware rendering** — lazy chunk loading, a parse/ontology cache,
   and a render cap that truncates oversized views by degree.
 - **Multi-resolution slicing** — composable pure strategies: semantic (class /
