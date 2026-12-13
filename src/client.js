@@ -52,11 +52,6 @@ window.__ModuleLoader__.load({
     const MAX_RENDER_NODES = 500
     const DEFAULT_HOPS = 2
     const MAX_HOPS = 6
-    // Cap the class-hierarchy tree in the editor so very large ontologies
-    // (e.g. NCIt, ~300k classes) do not render hundreds of thousands of DOM
-    // rows and crash the panel.
-    const CLASS_TREE_MAX_ITEMS = 2000
-    const CLASS_TREE_MAX_DEPTH = 40
     // Server-side streaming: how many quads to ingest from a source by default.
     // This is a *soft* prefix bound (not a file-size cap) — the file is streamed
     // in chunks and never fully materialized, and the value is user-adjustable.
@@ -508,10 +503,7 @@ window.__ModuleLoader__.load({
       instancesLabel: 'Instances',
       propertiesLabel: 'Properties',
       ontologyLabel: 'Ontology',
-      hierarchyLabel: 'Class hierarchy',
       noClasses: 'No ontology classes detected in this source.',
-      hierarchyTruncated: (total, shown) => `Showing the first ${shown} of ${total} classes (too many to list fully).`,
-      members: (n) => `${n} member${n === 1 ? '' : 's'}`,
       filtersLabel: 'Semantic filters',
       filterClass: 'Class',
       filterRelation: 'Relation',
@@ -1700,22 +1692,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsw-kgv-label' }, en.ontologyLabel),
               ontology.stats.classCount === 0
                 ? h('div', { className: 'dsw-kgv-hint' }, en.noClasses)
-                : h('div', null,
-                    h('div', { className: 'dsw-kgv-hint' },
-                      `${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount} · ${en.propertiesLabel}: ${ontology.stats.propertyCount}`),
-                    h('span', { className: 'dsw-kgv-label', style: { marginTop: 8 } }, en.hierarchyLabel),
-                    ontology.stats.classCount > CLASS_TREE_MAX_ITEMS
-                      ? h('div', { className: 'dsw-kgv-hint' }, en.hierarchyTruncated(ontology.stats.classCount, CLASS_TREE_MAX_ITEMS))
-                      : null,
-                    h(ClassTree, {
-                      ontology,
-                      onFocus: (id) => {
-                        const next = { level: 'class', focusId: id, maxHops: DEFAULT_HOPS, filter: filter ?? {} }
-                        store.setViewState(next)
-                        persistViewState(next)
-                      },
-                    })),
-            )
+                : h('div', { className: 'dsw-kgv-hint' },
+                    `${en.classesLabel}: ${ontology.stats.classCount} · ${en.instancesLabel}: ${ontology.stats.instanceCount} · ${en.propertiesLabel}: ${ontology.stats.propertyCount}`))
           : null,
 
         kg !== null
@@ -1845,38 +1823,6 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsw-kgv-foldable-caret' }, '▾'),
           h('span', { className: 'dsw-kgv-foldable-title' }, title)),
         open ? h('div', { className: 'dsw-kgv-foldable-body' }, children) : null,
-      )
-    }
-
-    function ClassTree({ ontology, onFocus }) {
-      const budget = { remaining: CLASS_TREE_MAX_ITEMS }
-      const roots = [...ontology.classIds]
-        .filter((id) => !(ontology.subclassOf.get(id)?.size > 0))
-        .sort()
-      const items = []
-      for (const id of roots) {
-        if (budget.remaining <= 0) break
-        items.push(h(ClassTreeItem, { key: id, id, ontology, onFocus, depth: 0, budget }))
-      }
-      return h('ul', { className: 'dsw-kgv-tree' }, items)
-    }
-
-    function ClassTreeItem({ id, ontology, onFocus, depth, budget }) {
-      budget.remaining -= 1
-      const children = ontology.superclassOf.get(id)
-      const memberCount = ontology.instancesOf.get(id)?.size ?? 0
-      const kids = []
-      if (depth < CLASS_TREE_MAX_DEPTH && children !== undefined && children.size > 0 && budget.remaining > 0) {
-        for (const child of [...children].sort()) {
-          if (budget.remaining <= 0) break
-          kids.push(h(ClassTreeItem, { key: child, id: child, ontology, onFocus, depth: depth + 1, budget }))
-        }
-      }
-      return h('li', null,
-        h('button', { type: 'button', className: 'dsw-kgv-tree-row', style: { paddingLeft: `${6 + depth * 12}px` }, onClick: () => onFocus(id) },
-          h('span', null, ontologyLabel(ontology, id)),
-          h('span', { className: 'dsw-kgv-tree-count' }, en.members(memberCount))),
-        kids.length > 0 ? h('ul', { className: 'dsw-kgv-tree' }, kids) : null,
       )
     }
 

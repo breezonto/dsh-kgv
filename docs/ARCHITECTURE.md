@@ -162,8 +162,7 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 - A **per-tab store** (`getStore(providerId)`) holding `{ status, kg, ontology,
   viewState }`, plus a shared domain cache that dedupes fetch/parse across tabs.
 - React `KnowledgeGraphCanvas` (breadcrumb, legend, inspector) and
-  `KnowledgeGraphEditor` (source, format, example, summary, hierarchy tree,
-  filters, corpora).
+  `KnowledgeGraphEditor` (source, format, example, summary, filters, corpora).
 - `apply(ctx)` registers the view into `plazaClient`.
 
 ### `src/rdf-loader.js` + `src/source-cache.js` — Host streaming load

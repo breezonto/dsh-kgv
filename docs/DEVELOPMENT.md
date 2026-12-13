@@ -93,7 +93,7 @@ are also devDependencies so the tests can inject the same modules.
    (labels appear on edges between selected pairs; a top-left card lists each
    pair's full relationship details). Click empty space to clear the selection.
 6. In the editor: **Load example ontology** shows `Person`/`Student`/`Professor`
-   hierarchy; the class tree focuses classes; filters narrow the canvas.
+   hierarchy; filters narrow the canvas.
 7. In the editor's **Node colors / Link colors** palette, change a node or edge
    kind's color (it updates the graph immediately and persists); **Reset**
    restores the defaults.
