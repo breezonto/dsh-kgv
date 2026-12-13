@@ -156,6 +156,7 @@ window.__ModuleLoader__.load({
         propertyIds,
         classOf,
         instancesOf,
+        typeOf,
         subclassOf,
         superclassOf: reverseMap(subclassOf),
         subpropertyOf,

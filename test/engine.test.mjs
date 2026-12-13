@@ -75,6 +75,7 @@ test('normalizeNodeColors merges valid overrides onto fixed defaults', () => {
   assert.equal(merged.blank, '#123abc')
   assert.equal(merged.class, engine.DEFAULT_NODE_COLORS.class) // invalid → default
   assert.equal(merged.ghost, engine.DEFAULT_NODE_COLORS.ghost)
+  assert.equal(merged.cluster, '#38bdf8') // new slicing aggregate kind
 })
 
 test('normalizeEdgeColors merges valid overrides onto fixed defaults', () => {
@@ -84,6 +85,33 @@ test('normalizeEdgeColors merges valid overrides onto fixed defaults', () => {
   assert.equal(merged.typeEdge, '#112233')
   assert.equal(merged.aggregate, engine.DEFAULT_EDGE_COLORS.aggregate) // invalid → default
   assert.equal(merged.hierarchy, engine.DEFAULT_EDGE_COLORS.hierarchy)
+  assert.equal(merged.axiom, '#fbbf24')
+  assert.equal(merged.shape, '#34d399')
+})
+
+test('nodeAttrs and edgeAttrs cover the slicing cluster/axiom/shape kinds', () => {
+  const c = engine.palette()
+  const cluster = engine.nodeAttrs({ id: 'c', label: 'X', kind: 'cluster', hiddenCount: 25 }, 0, c)
+  assert.equal(cluster.kind, 'cluster')
+  assert.equal(cluster.color, c.cluster)
+  assert.equal(cluster.type, 'circle')
+  assert.ok(cluster.size >= 13)
+
+  const axiom = engine.edgeAttrs({ kind: 'axiom', label: 'owl:equivalentClass' }, c)
+  assert.equal(axiom.kind, 'axiom')
+  assert.equal(axiom.color, c.axiom)
+
+  const shape = engine.edgeAttrs({ kind: 'shape', label: 'target' }, c)
+  assert.equal(shape.kind, 'shape')
+  assert.equal(shape.color, c.shape)
+})
+
+test('layoutGraph preserves seeded/fixed node positions', () => {
+  const g = engine.buildGraphology(view, { MultiDirectedGraph }, palette)
+  const seed = new Map([['http://example.org/uni#Person', { x: 111, y: 222 }]])
+  engine.layoutGraph(g, { forceAtlas2 }, { iterations: 10, seed, fixed: new Set(seed.keys()) })
+  assert.equal(g.getNodeAttribute('http://example.org/uni#Person', 'x'), 111)
+  assert.equal(g.getNodeAttribute('http://example.org/uni#Person', 'y'), 222)
 })
 
 test('palette resolves theme label tokens with dark-theme fallbacks (no DOM)', () => {

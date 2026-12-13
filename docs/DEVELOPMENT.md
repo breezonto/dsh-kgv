@@ -19,7 +19,10 @@
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
 | `src/client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
+| `src/client.slicing.js` | Chunk: multi-resolution slicing engine + cluster expansion. |
 | `src/client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
+| `src/source-cache.js` | Host-side RDF source fetch + disk cache (`~/.dsh/kgv-source-cache`). |
+| `src/rdf-loader.js` | Host-side streaming RDF parser + bounded `KnowledgeGraph` build + index cache. |
 | `cordis.patch.yml` | Loader patch that inserts the `kgv` row. |
 | `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` + chunk files + `engines.dsh`). |
 | `locale/*.json` | Display metadata. |
@@ -65,9 +68,11 @@ cd test && npm install && node --test
 - `test/integration.test.mjs` — real `timbl-card.n3` → n3 → ontology → LOD →
   graphology build + layout (skips cleanly offline).
 
-The `n3`, `graphology`, and `graphology-layout-forceatlas2` devDependencies are
-**test-only**; the plugin runtime stays dependency-free (they are not in the
-package `files` and are not required by the Host half).
+The `graphology` and `graphology-layout-forceatlas2` devDependencies are
+**test-only** (the browser half loads them from CDN). `n3` and
+`rdfxml-streaming-parser` are **Host runtime dependencies** (pure JS, no native
+build) used by `src/rdf-loader.js` to stream-parse documents server-side; they
+are also devDependencies so the tests can inject the same modules.
 
 ## Manual test checklist
 
@@ -125,6 +130,17 @@ package `files` and are not required by the Host half).
 1. Add a `state.level` branch in `src/client.semantic.js` `selectView`, returning a
    `RenderView` (`nodes` with `kind`, `edges` with `kind`).
 2. Wire navigation in `advanceFocus` / `goUp` and the canvas handlers.
+
+## Adding another slicing strategy
+
+1. In `src/client.slicing.js`, implement `strategy(kg, ontology, params, options)`
+   returning a `RenderView` (`{ nodes, edges, meta }`), using `clusterNode` for
+   any expandable aggregate (with `members` so `expandSlice` works).
+2. Register it in `SLICE_STRATEGY_REGISTRY` and add a label in `STRATEGY_LABELS`.
+3. Add its label to `SLICE_LABELS` in `src/client.js` and its params to the
+   editor's `sliceParamsFields` + `normalizeSliceParams`.
+4. Optional: add a `cluster`/`group` edge/axis color in `client.engine.js` if the
+   strategy emits a new edge kind.
 
 ## Coding rules
 

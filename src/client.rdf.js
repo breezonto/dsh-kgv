@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
       ['geo', 'http://www.w3.org/2003/01/geo/wgs84_pos#'],
       ['doap', 'http://usefulinc.com/ns/doap#'],
       ['skos', 'http://www.w3.org/2004/02/skos/core#'],
+      ['sh', 'http://www.w3.org/ns/shacl#'],
       ['sioc', 'http://rdfs.org/sioc/ns#'],
       ['solid', 'http://www.w3.org/ns/solid/terms#'],
       ['space', 'http://www.w3.org/ns/pim/space#'],
@@ -165,11 +166,37 @@ window.__ModuleLoader__.load({
       return String(term.value ?? 'term')
     }
 
-    /** Build a KnowledgeGraph from an array of RDF/JS quads (plain term objects). */
+    /**
+     * The namespace part of an IRI: everything up to and including the last
+     * `#` or `/`. Returns '' for values without a separator (or non-IRIs).
+     * This is the grouping key for namespace slicing.
+     */
+    function namespaceOf(iri) {
+      if (typeof iri !== 'string' || iri === '') return ''
+      const hash = iri.lastIndexOf('#')
+      const slash = iri.lastIndexOf('/')
+      const cut = Math.max(hash, slash)
+      return cut < 0 ? '' : iri.slice(0, cut + 1)
+    }
+
+    /**
+     * Build a KnowledgeGraph from an array of RDF/JS quads (plain term objects).
+     *
+     * The model keeps the familiar `nodes`/`edges` shape for the LOD layers and
+     * additionally records:
+     *   - `quads` — a compact `{ s, p, o, g, literal }` triple store (string
+     *     ids; `g` is null for the default graph) used by SPARQL/SHACL slicing;
+     *   - `namedGraphs` — the Set of named-graph IRIs present in the source;
+     *   - `namespaces` — the Set of namespace prefixes seen across all IRIs;
+     *   - `graph` — the named graph (or null) on every object-property edge.
+     */
     function buildKnowledgeGraph(quads) {
       const nodeMap = new Map()
       const edges = []
       const relationCounts = new Map()
+      const compactQuads = []
+      const namedGraphs = new Set()
+      const namespaces = new Set()
       let literalCount = 0
 
       function ensureNode(term) {
@@ -186,14 +213,36 @@ window.__ModuleLoader__.load({
         return node
       }
 
+      function recordNamespace(term) {
+        if (term && term.termType === 'NamedNode') {
+          const ns = namespaceOf(term.value)
+          if (ns !== '') namespaces.add(ns)
+        }
+      }
+
       for (const quad of quads ?? []) {
         if (quad === null || quad === undefined) continue
         const { subject, predicate, object } = quad
+        const graphId = quad.graph && quad.graph.termType === 'NamedNode' ? quad.graph.value : null
+        if (graphId !== null) namedGraphs.add(graphId)
         const predLabel = prettify(predicate && predicate.value)
         const predId = predicate && predicate.termType === 'NamedNode'
           ? predicate.value
           : termId(predicate)
         relationCounts.set(predLabel, (relationCounts.get(predLabel) || 0) + 1)
+
+        // Compact triple-store entry for query/SHACL slicing.
+        compactQuads.push({
+          s: termId(subject),
+          p: predId,
+          o: object && object.termType === 'Literal' ? String(object.value ?? '') : termId(object),
+          g: graphId,
+          literal: object && object.termType === 'Literal',
+        })
+
+        recordNamespace(subject)
+        recordNamespace(predicate)
+        recordNamespace(object)
 
         if (object && object.termType === 'Literal') {
           literalCount += 1
@@ -204,14 +253,14 @@ window.__ModuleLoader__.load({
 
         const source = ensureNode(subject)
         const target = ensureNode(object)
-        edges.push({ id: `e${edges.length}`, source: source.id, target: target.id, label: predLabel, predicate: predId })
+        edges.push({ id: `e${edges.length}`, source: source.id, target: target.id, label: predLabel, predicate: predId, graph: graphId })
       }
 
       const nodes = [...nodeMap.values()]
       const entities = [...new Set(nodes.filter((n) => n.kind === 'resource').map((n) => n.label))].filter(Boolean)
       const relations = [...relationCounts.keys()]
-      const stats = { nodeCount: nodes.length, edgeCount: edges.length, literalCount }
-      return { nodes, edges, stats, entities: entities.slice(0, 200), relations }
+      const stats = { nodeCount: nodes.length, edgeCount: edges.length, literalCount, namedGraphCount: namedGraphs.size }
+      return { nodes, edges, stats, entities: entities.slice(0, 200), relations, quads: compactQuads, namedGraphs, namespaces }
     }
 
     // ---------------------------------------------------------------------
@@ -334,6 +383,7 @@ window.__ModuleLoader__.load({
       truncate,
       prettify,
       iriParts,
+      namespaceOf,
       detectFormat,
       termId,
       buildKnowledgeGraph,

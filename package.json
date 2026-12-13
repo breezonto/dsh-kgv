@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-kgv",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "Ontology-driven knowledge graph visualization and management for dsh-plaza. Loads RDF (Turtle, N3, N-Triples) from the web or in-memory, extracts an ontology (classes, hierarchy, properties), and renders semantic levels of detail (overview / class / entity) with sigma.js behind a portable engine interface.",
+  "description": "Ontology-driven knowledge-graph visualization, management, and large-scale multi-resolution slicing for dsh-plaza. Loads RDF (Turtle, N3, N-Triples, RDF/XML) from the web or in-memory, extracts an ontology, renders semantic levels of detail with sigma.js, and slices the graph by semantics, structure, signatures, SPARQL, SHACL, and OWL axioms behind composable pure strategy modules.",
   "exports": {
     ".": "./index.js",
     "./client": "./src/client.js",
@@ -16,8 +16,11 @@
     "src/client.rdf.js",
     "src/client.ontology.js",
     "src/client.semantic.js",
+    "src/client.slicing.js",
     "src/client.engine.js",
     "src/thumbnail-helpers.js",
+    "src/source-cache.js",
+    "src/rdf-loader.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -25,6 +28,10 @@
   ],
   "engines": {
     "dsh": "^0.3.0-rc.1"
+  },
+  "dependencies": {
+    "n3": "2.13.12",
+    "rdfxml-streaming-parser": "2.4.0"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

@@ -97,6 +97,24 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   (`maxNodes`, default 400) that always keeps the focus node and reports
   `meta.truncated`.
 
+### `client.slicing.js` — multi-resolution slicing engine
+
+- `slice(kg, ontology, request)` dispatches on `request.strategy` through
+  `SLICE_STRATEGY_REGISTRY`; every strategy returns the same `RenderView`
+  shape (`nodes` with `kind`, `edges` with `kind`, `meta`).
+- Strategies: `semanticSlice` (class/predicate/namespace/named-graph filter +
+  grouping), `structuralSlice` (entity neighbourhood with depth, node budget,
+  per-predicate limits), `summarizeSlice` (type/structural signature clusters),
+  `sparqlSlice` (SELECT subset), `shaclSlice` (shape targets + paths),
+  `owlSlice` (axioms/restrictions as units).
+- Aggregated `cluster` nodes carry `members` + `hiddenCount`; `expandSlice`
+  replaces one with its members in place, and the entry re-renders with position
+  seeding (`seed`/`fixed`) so the rest of the layout is preserved.
+- Schema predicates (`rdf:type`, `subClassOf`/`domain`/`range`, OWL axioms) are
+  excluded from ABox traversal via `SCHEMA_PREDICATES`.
+- The engine consumes the raw `kg.quads` (`{ s, p, o, g, literal }`) for
+  SPARQL/SHACL slicing and named-graph grouping.
+
 ### `client.engine.js` — rendering
 
 - `buildGraphology(view, deps, palette)` / `layoutGraph(graph, deps)` — pure
@@ -148,6 +166,18 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   filters, corpora).
 - `apply(ctx)` registers the view into `plazaClient`.
 
+### `src/rdf-loader.js` + `src/source-cache.js` — Host streaming load
+
+- `streamRdf({ path | url, format, limit, cacheDir })` streams a local file or
+  http(s) response through `n3.StreamParser` / `rdfxml-streaming-parser`
+  (injected), never holding the whole document as a string, and builds the same
+  `KnowledgeGraph` model the browser chunks consume. `limit` bounds ingestion
+  (soft prefix, default 200 000); the result is cached as JSON under
+  `~/.dsh/kgv-index-cache`.
+- `index.js` exposes it at `POST /api/kgv-source/parse`; the client's
+  "Load on the server" path calls it for local paths and URLs, skipping
+  `client.rdf` parsing (it feeds the returned `kg` straight into `buildOntology`).
+
 ## Data flow (persistence)
 
 ```
@@ -170,6 +200,9 @@ first open (record = null)              user clicks Load / example
 - **New RDF parser:** implement `parse(text, {format, baseIRI})`, register it in
   `createRdfParsers`, and route the store's `load`.
 - **New LOD / view:** add a `state.level` branch in `selectView`.
+- **New slicing strategy:** implement `strategy(kg, ontology, params, options)`
+  in `client.slicing.js`, register it in `SLICE_STRATEGY_REGISTRY`, and add its
+  label in `client.js` (`SLICE_LABELS`) + editor params in `sliceParamsFields`.
 - **New demo data:** change `DEFAULT_RDF_URL` / `EXAMPLE_ONTOLOGY_TTL` in
   `client.rdf.js`.
 

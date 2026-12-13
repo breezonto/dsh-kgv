@@ -45,13 +45,16 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 
 | File | Purpose |
 |---|---|
-| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `kgv_set_node_thumbnail` tool, and the `/api/kgv-thumbnails` route. |
+| `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `kgv_set_node_thumbnail` tool, the `/api/kgv-thumbnails` route, and the `/api/kgv-source` source-fetch + streaming-parse routes. |
 | `src/thumbnail-helpers.js` | Host-side thumbnail helpers (cache/upload/persist), unit-tested without DSH. |
 | `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
 | `src/client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
+| `src/client.slicing.js` | Chunk: multi-resolution slicing engine — semantic/structural/summarize/SPARQL/SHACL/OWL strategies + in-place cluster expansion. |
 | `src/client.engine.js` | Chunk: sigma.js renderer + graphology build/layout seams (layer 4). |
+| `src/source-cache.js` | Host-side RDF source fetch + disk cache (`~/.dsh/kgv-source-cache`), unit-tested without DSH. |
+| `src/rdf-loader.js` | Host-side streaming RDF parser + bounded `KnowledgeGraph` build + index cache (`~/.dsh/kgv-index-cache`); `n3` + `rdfxml-streaming-parser` are Host runtime deps. |
 | `cordis.patch.yml` | Loader patch that inserts the `kgv` row. |
 | `package.json` | Manifest (`dsh.bundle.patch` + `dsh.client` + chunk files + `engines.dsh`). |
 | `locale/*.json` | Display metadata (`meta.title` / `meta.description`). |

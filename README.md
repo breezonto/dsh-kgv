@@ -6,11 +6,15 @@ Ontology-driven knowledge-graph visualization and management for
 [dsh-plaza](../dsh-plaza/README.md).
 
 Adds a **Knowledge Graph** tab to the Plaza view. It loads RDF (Turtle, N3, or
-N-Triples) from a URL or in-memory, extracts an ontology (classes, hierarchy,
-properties), and renders the graph at three **semantic levels of detail** with
-[sigma.js](https://www.sigmajs.org). Parsing, semantic abstraction, and
-rendering are behind small portable seams, so the RDF parser or graph library
-can be swapped without touching the React view.
+N-Triples, plus RDF/XML for `.owl`/`.rdf`), extracts an ontology (classes,
+hierarchy, properties), and renders the graph at three **semantic levels of
+detail** with [sigma.js](https://www.sigmajs.org). For large datasets it adds a
+**multi-resolution slicing engine** — semantic, structural, signature-summary,
+SPARQL, SHACL, and OWL-aware strategies that produce manageable subgraphs with
+progressive, layout-preserving expansion. Parsing, semantic abstraction,
+slicing, and rendering sit behind small portable seams, so the RDF parser, a
+slice strategy, or the graph library can be swapped without touching the React
+view.
 
 ## What it adds
 
@@ -32,6 +36,22 @@ can be swapped without touching the React view.
   entity inspector, all driven by one per-tab store.
 - **Performance-aware rendering** — lazy chunk loading, a parse/ontology cache,
   and a render cap that truncates oversized views by degree.
+- **Multi-resolution slicing** — composable pure strategies: semantic (class /
+  predicate / namespace / named-graph filter + grouping), structural
+  (entity-centred neighbourhood with depth, node budget, and per-predicate
+  limits), hierarchical summarization (semantic/structural signatures), SPARQL
+  (SELECT subset), SHACL (shape targets + paths), and OWL (logical axioms and
+  restrictions as semantic units).
+- **Progressive expansion** — aggregated group/cluster nodes expand in place,
+  preserving the rest of the layout.
+- **Streaming load (no size cap)** — a server-side loader streams local
+  filesystem paths and http(s) URLs through `n3` / `rdfxml-streaming-parser` in
+  chunks, bounds the in-memory graph with a configurable quad limit, and caches
+  the index to `~/.dsh/kgv-index-cache` — so an 800 MB ontology like NCIt loads
+  partially and instantly on repeat. The quad limit is a *prefix* bound: it loads
+  the first `N` triples in file order; offset-paging and a full disk-backed index
+  are documented as future work in
+  [`docs/requirements/REQ-7.md`](docs/requirements/REQ-7.md).
 - An **editor** (Plaza's right sidebar) for the RDF source URL + format, an
   example ontology, the graph/ontology summary, filters, and LLM-readable
   corpora extraction.
@@ -44,9 +64,10 @@ The browser half is split into package-local chunks (loaded on demand through
 
 | Chunk | Responsibility |
 |---|---|
-| `src/client.rdf.js` | RDF parsing + raw `KnowledgeGraph` build (layer 1). |
+| `src/client.rdf.js` | RDF parsing + raw `KnowledgeGraph` build, named graphs + compact quads (layer 1). |
 | `src/client.ontology.js` | Ontology extraction, classification, hierarchy (layer 2). |
 | `src/client.semantic.js` | Summarization + semantic LOD view selection + filtering (layer 3). |
+| `src/client.slicing.js` | Multi-resolution slicing engine (semantic/structural/summarize/SPARQL/SHACL/OWL + expansion). |
 | `src/client.engine.js` | sigma.js renderer behind the `KnowledgeGraphEngine` seam (layer 4). |
 | `src/client.js` | Entry: per-tab store, React views, and registration. |
 
@@ -76,6 +97,8 @@ multi-class instances.
 - A running DSH profile with the Web GUI.
 - Browser internet access (sigma.js, graphology, forceatlas2, N3.js, and the
   RDF source are fetched from CDNs/URLs).
+- Host runtime dependencies `n3` + `rdfxml-streaming-parser` (pure JS, installed
+  automatically when the bundle is installed) for server-side streaming load.
 
 ## Install
 

@@ -57,10 +57,11 @@ window.__ModuleLoader__.load({
     // rows and crash the panel.
     const CLASS_TREE_MAX_ITEMS = 2000
     const CLASS_TREE_MAX_DEPTH = 40
-    // Browser FileReader / V8 strings cannot hold arbitrarily large files
-    // (V8 caps strings near 512 MiB). Reject local files above this size with a
-    // clear message instead of reading them and falling back to the demo data.
-    const MAX_FILE_SIZE = 200 * 1024 * 1024 // 200 MiB
+    // Server-side streaming: how many quads to ingest from a source by default.
+    // This is a *soft* prefix bound (not a file-size cap) — the file is streamed
+    // in chunks and never fully materialized, and the value is user-adjustable.
+    const DEFAULT_SERVER_LIMIT = 200000
+    const MAX_SERVER_LIMIT = 5000000
 
     // Default node-fill colors (keep in sync with DEFAULT_NODE_COLORS in
     // src/client.engine.js). The user can override these in the editor's
@@ -70,6 +71,7 @@ window.__ModuleLoader__.load({
       resource: '#a855f7',
       blank: '#f59e0b',
       ghost: '#94a3b8',
+      cluster: '#38bdf8',
     }
 
     function mergeNodeColors(override) {
@@ -90,6 +92,8 @@ window.__ModuleLoader__.load({
       aggregate: '#7cc4ff',
       hierarchy: '#a5b4cc',
       typeEdge: '#8b9bb4',
+      axiom: '#fbbf24',
+      shape: '#34d399',
     }
 
     function mergeEdgeColors(override) {
@@ -239,8 +243,9 @@ window.__ModuleLoader__.load({
           const rdf = await loadChunk('rdf')
           const ontology = await loadChunk('ontology')
           const semantic = await loadChunk('semantic')
+          const slicing = await loadChunk('slicing')
           const parser = rdf.createRdfParsers(() => import(rdf.N3_URL), () => import(rdf.RDFXML_URL))
-          return { rdf, ontology, semantic, parser }
+          return { rdf, ontology, semantic, slicing, parser }
         })().catch((error) => { domainPromise = null; throw error })
       }
       return domainPromise
@@ -250,6 +255,48 @@ window.__ModuleLoader__.load({
     function loadEngineApi() {
       if (engineApiPromise === null) engineApiPromise = loadChunk('engine')
       return engineApiPromise
+    }
+
+    /**
+     * Load an RDF document through the Host streaming parser
+     * (`/api/kgv-source/parse`). The Host streams the source (local path or
+     * http(s) URL) server-side — no whole-file string, no browser memory cap —
+     * bounds ingestion with `limit`, caches the index, and returns the parsed
+     * `KnowledgeGraph`.
+     */
+    async function loadRdfServer(source) {
+      const isUrl = /^https?:\/\//i.test(String(source.url ?? ''))
+      const body = { format: source.format ?? 'auto', limit: source.limit ?? DEFAULT_SERVER_LIMIT }
+      if (isUrl) body.url = source.url
+      else body.path = source.url
+      const response = await fetch('/api/kgv-source/parse', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}))
+        throw new Error(err.error || `HTTP ${response.status}`)
+      }
+      const parsed = await response.json()
+      if (parsed === null || typeof parsed !== 'object' || parsed.kg === null || typeof parsed.kg !== 'object') {
+        throw new Error('server parse returned no graph')
+      }
+      return normalizeServerKg(parsed.kg)
+    }
+
+    /**
+     * The Host returns `namedGraphs` / `namespaces` as arrays, but a stale
+     * cached payload (or any other source) could yield a non-iterable `{}`.
+     * Normalize them to arrays so the editor's `[...kg.namespaces]` never throws.
+     */
+    function normalizeServerKg(kg) {
+      const toList = (value) => {
+        if (Array.isArray(value)) return value
+        if (value !== null && typeof value === 'object' && typeof value[Symbol.iterator] === 'function') return [...value]
+        return []
+      }
+      return { ...kg, namedGraphs: toList(kg.namedGraphs), namespaces: toList(kg.namespaces) }
     }
 
     // ---------------------------------------------------------------------
@@ -300,7 +347,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     // Per-tab store (visualization state management)
     // ---------------------------------------------------------------------
-    const DEFAULT_VIEW_STATE = () => ({ level: 'overview', focusId: null, maxHops: DEFAULT_HOPS, filter: { classes: [], relations: [], text: '' } })
+    const DEFAULT_VIEW_STATE = () => ({ level: 'overview', focusId: null, maxHops: DEFAULT_HOPS, filter: { classes: [], relations: [], text: '' }, slice: null })
 
     // Shared domain cache: parsing is the expensive part, dedupe it globally.
     const domainCache = new Map()
@@ -343,9 +390,14 @@ window.__ModuleLoader__.load({
         set({ status: 'loading', error: null })
         const task = (async () => {
           const { rdf, parser, ontology } = await loadDomain()
-          const kg = source.kind === 'text'
-            ? await rdf.parseRdfText(source.text, source.format, { parser, baseIRI: source.baseIRI })
-            : await rdf.fetchRdf(source.url, source.format, { parser })
+          let kg
+          if (source.kind === 'text') {
+            kg = await rdf.parseRdfText(source.text, source.format, { parser, baseIRI: source.baseIRI })
+          } else if (source.serverLoad === true) {
+            kg = await loadRdfServer(source)
+          } else {
+            kg = await rdf.fetchRdf(source.url, source.format, { parser })
+          }
           const ont = ontology.buildOntology(kg)
           const result = { kg, ontology: ont }
           domainCache.set(key, result)
@@ -435,8 +487,7 @@ window.__ModuleLoader__.load({
       load: 'Load',
       browse: 'Browse',
       fileLoaded: 'Loaded from file',
-      fileTooLarge: (size, max) => `File is too large (${size} MiB). The maximum supported size is ${max} MiB — please load a smaller or trimmed export.`,
-      invalidSource: 'Enter an http(s) URL, or pick a local file with the 📁 button. The browser cannot read a filesystem path directly.',
+      invalidSource: 'Enter an http(s) URL, pick a local file with the 📁 button, or enable "Load on the server" and type a local filesystem path.',
       loadingAction: 'Loading…',
       example: 'Load example ontology',
       extract: 'Extract corpora',
@@ -472,6 +523,51 @@ window.__ModuleLoader__.load({
       exampleLoaded: 'Example ontology loaded (in-memory).',
       emptyFocus: 'No focus selected.',
       untyped: 'untyped',
+      legendCluster: 'Group / cluster',
+      edgeAxiom: 'OWL axiom',
+      edgeShape: 'SHACL shape',
+      sliceLabel: 'Slicing',
+      sliceApply: 'Apply slice',
+      sliceClear: 'Clear slice',
+      sliceStrategy: 'Strategy',
+      sliceStrategySemantic: 'Semantic (class / predicate / namespace / graph)',
+      sliceStrategyStructural: 'Structural (entity neighbourhood)',
+      sliceStrategySummarize: 'Summarize (signature clustering)',
+      sliceStrategySparql: 'SPARQL query',
+      sliceStrategyShacl: 'SHACL shapes',
+      sliceStrategyOwl: 'OWL axioms',
+      sliceGroupBy: 'Group by',
+      sliceGroupByNone: 'None (filter only)',
+      sliceGroupByClass: 'Class',
+      sliceGroupByNamespace: 'Namespace',
+      sliceGroupByNamedGraph: 'Named graph',
+      sliceGroupByPredicate: 'Predicate usage',
+      sliceClassFilter: 'Class filter',
+      slicePredicateFilter: 'Predicate filter',
+      sliceNamespaceFilter: 'Namespace filter (IRIs, comma-separated)',
+      sliceNamedGraphFilter: 'Named graph filter',
+      sliceFocus: 'Focus entity (IRI)',
+      sliceFocusHint: 'Leave blank to use the currently selected node.',
+      sliceDepth: 'Traversal depth',
+      sliceNodeBudget: 'Node budget',
+      slicePredicateLimits: 'Predicate expansion limits (JSON {predIRI: max})',
+      sliceMaxClusters: 'Max clusters',
+      sliceQuery: 'SPARQL SELECT query',
+      sliceQueryHint: 'Basic graph patterns, FILTER regex/equality, LIMIT/OFFSET.',
+      sliceSummaryGroupBy: 'Signature',
+      sliceSummaryType: 'Semantic (type)',
+      sliceSummaryStructure: 'Structural (predicate role)',
+      sliceSummaryFull: 'Semantic + structural',
+      sliceActive: (strategy) => `Slice: ${strategy}`,
+      sliceNoShapes: 'No SHACL shapes detected in this source.',
+      sliceShapes: (n) => `${n} shape${n === 1 ? '' : 's'} detected`,
+      sliceExpandHint: 'Double-click a group/cluster node to expand its members.',
+      serverLoadLabel: 'Load on the server (streaming, no size limit)',
+      serverLoadHint: 'Accepts an http(s) URL or a local filesystem path. The file is streamed and parsed in chunks; the graph is bounded by the quad limit below.',
+      serverLimitLabel: 'Quad limit (server load)',
+      serverLimitHint: 'Max triples to ingest from the source (soft prefix bound).',
+      sliceShapeIds: 'Shape IRIs (comma-separated, blank = all)',
+      sliceOwlHint: 'OWL class/property axioms and restrictions are grouped into semantic units.',
     }
 
     const FORMATS = [
@@ -480,6 +576,24 @@ window.__ModuleLoader__.load({
       { value: 'application/n-triples', label: en.formatNTriples },
       { value: 'application/rdf+xml', label: en.formatRdfXml },
     ]
+
+    // Human-readable slice-strategy labels (canvas breadcrumb + editor select).
+    const SLICE_LABELS = {
+      semantic: en.sliceStrategySemantic,
+      structural: en.sliceStrategyStructural,
+      summarize: en.sliceStrategySummarize,
+      sparql: en.sliceStrategySparql,
+      shacl: en.sliceStrategyShacl,
+      owl: en.sliceStrategyOwl,
+    }
+
+    function sliceBreadcrumb(sliceReq) {
+      const label = SLICE_LABELS[sliceReq?.strategy] ?? String(sliceReq?.strategy ?? 'slice')
+      return [
+        { id: null, label: en.overview, level: 'overview' },
+        { id: null, label, level: 'slice' },
+      ]
+    }
 
     // ---------------------------------------------------------------------
     // Styles
@@ -794,17 +908,28 @@ window.__ModuleLoader__.load({
       }, [status, data.url, data.format, data.inline])
 
       // Recompute + re-render the current view when kg/viewState change.
+      // `opts.view` overrides recomputation (used by cluster expansion), and
+      // `opts.seed`/`opts.fixed` preserve existing node positions.
       const renderRef = React.useRef(null)
-      renderRef.current = async () => {
+      renderRef.current = async (opts) => {
         const domain = domainRef.current
         const engine = engineRef.current
         const snap = store.getSnapshot()
         if (domain === null || engine === null || snap.kg === null || snap.ontology === null) return
-        const view = domain.semantic.selectView(snap.kg, snap.ontology, snap.viewState, { maxNodes: MAX_RENDER_NODES })
+        let view = opts !== null && typeof opts === 'object' ? opts.view : null
+        if (view === null || view === undefined) {
+          const sliceReq = snap.viewState.slice
+          if (sliceReq !== null && sliceReq !== undefined) {
+            view = domain.slicing.slice(snap.kg, snap.ontology, sliceReq, { maxNodes: MAX_RENDER_NODES })
+            view.meta.breadcrumb = sliceBreadcrumb(sliceReq)
+          } else {
+            view = domain.semantic.selectView(snap.kg, snap.ontology, snap.viewState, { maxNodes: MAX_RENDER_NODES })
+          }
+        }
         viewRef.current = view
         setViewMeta(view.meta)
         setSelected((current) => (current !== null && view.nodes.some((n) => n.id === current) ? current : null))
-        await engine.render(view)
+        await engine.render(view, opts !== null && typeof opts === 'object' ? { seed: opts.seed ?? null, fixed: opts.fixed ?? null } : {})
         engine.setSelection(selectionRef.current)
         engine.setThumbnails(thumbnailsRef.current)
       }
@@ -852,11 +977,42 @@ window.__ModuleLoader__.load({
       const dblClickRef = React.useRef(null)
       dblClickRef.current = (id) => {
         if (id === null || id === undefined) return
-        // Double-click = drill down to the node's next level of detail.
         const domain = domainRef.current
         const snap = store.getSnapshot()
         if (domain === null || snap.kg === null || snap.ontology === null) return
         const node = nodeById.get(id)
+
+        // Double-click an aggregated cluster/group → expand its members in
+        // place, preserving the rest of the layout via position seeding.
+        if (node !== undefined && node.kind === 'cluster') {
+          const view = viewRef.current
+          if (view !== null) {
+            const expanded = domain.slicing.expandSlice(snap.kg, snap.ontology, view, node, { maxNodes: MAX_RENDER_NODES })
+            const engine = engineRef.current
+            const positions = engine !== null && typeof engine.getNodePositions === 'function' ? engine.getNodePositions() : new Map()
+            const seed = new Map(positions)
+            const anchor = seed.get(node.id) ?? null
+            let k = 0
+            for (const n of expanded.nodes) {
+              if (seed.has(n.id)) continue
+              if (anchor !== null) {
+                const angle = (k / Math.max(1, expanded.nodes.length)) * Math.PI * 2
+                const radius = 40 + (k % 5) * 40
+                seed.set(n.id, { x: anchor.x + Math.cos(angle) * radius, y: anchor.y + Math.sin(angle) * radius })
+              }
+              k += 1
+            }
+            const fixed = new Set(positions.keys())
+            viewRef.current = expanded
+            setViewMeta(expanded.meta)
+            setSelected((current) => (expanded.nodes.some((n) => n.id === current) ? current : null))
+            void renderRef.current({ view: expanded, seed, fixed }).catch((error) => console.error('dsh-kgv: expand failed', error))
+          }
+          setSelection([])
+          return
+        }
+
+        // Double-click = drill down to the node's next level of detail.
         if (node !== undefined) {
           const next = domain.semantic.advanceFocus(snap.kg, snap.ontology, snap.viewState, node)
           store.setViewState(next)
@@ -926,6 +1082,13 @@ window.__ModuleLoader__.load({
         setSelection([])
         const domain = domainRef.current
         const snap = store.getSnapshot()
+        // In slice mode the back button clears the active slice.
+        if (snap.viewState.slice !== null && snap.viewState.slice !== undefined) {
+          const next = { ...snap.viewState, slice: null }
+          store.setViewState(next)
+          persistViewState(next)
+          return
+        }
         if (domain !== null && snap.kg !== null && snap.ontology !== null) {
           const next = domain.semantic.goUp(snap.kg, snap.ontology, snap.viewState)
           store.setViewState(next)
@@ -935,7 +1098,15 @@ window.__ModuleLoader__.load({
 
       const goTo = (crumb) => {
         setSelection([])
-        const next = { ...store.getSnapshot().viewState, level: crumb.level, focusId: crumb.id, maxHops: DEFAULT_HOPS }
+        const snap = store.getSnapshot()
+        // Clicking the Overview crumb in slice mode clears the slice.
+        if (crumb.level === 'overview' && snap.viewState.slice !== null && snap.viewState.slice !== undefined) {
+          const next = { ...snap.viewState, slice: null }
+          store.setViewState(next)
+          persistViewState(next)
+          return
+        }
+        const next = { ...snap.viewState, level: crumb.level, focusId: crumb.id, maxHops: DEFAULT_HOPS, slice: null }
         store.setViewState(next)
         persistViewState(next)
       }
@@ -957,6 +1128,7 @@ window.__ModuleLoader__.load({
         resource: nodeColors.resource,
         blank: nodeColors.blank,
         ghost: nodeColors.ghost,
+        cluster: nodeColors.cluster,
       }
 
       // Derived detail for the selected node: namespace/prefix info and any
@@ -1011,7 +1183,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.class } }), en.legendClass),
               h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.resource } }), en.legendResource),
               h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.blank } }), en.legendBlank),
-              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.ghost } }), en.legendGhost))
+              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.ghost } }), en.legendGhost),
+              h('span', { className: 'dsw-kgv-legend-item' }, h('span', { className: 'dsw-kgv-legend-dot', style: { background: palette.cluster } }), en.legendCluster))
           : null,
         selection.length >= 2 && relationships !== null
           ? h('div', { className: 'dsw-kgv-relations' },
@@ -1112,7 +1285,7 @@ window.__ModuleLoader__.load({
         return { kind: 'text', text: data.inline, format: data.format ?? 'auto', baseIRI: data.baseIRI }
       }
       const url = (typeof data.url === 'string' && data.url.trim() !== '') ? data.url.trim() : domain.rdf.DEFAULT_RDF_URL
-      return { kind: 'url', url, format: data.format ?? 'auto' }
+      return { kind: 'url', url, format: data.format ?? 'auto', serverLoad: data.serverLoad === true, limit: data.serverLimit }
     }
 
     function persistSummary(data, source, snapshot, domain) {
@@ -1151,6 +1324,7 @@ window.__ModuleLoader__.load({
       const [corpora, setCorpora] = React.useState(null)
       const [defaultDir, setDefaultDir] = React.useState('')
       const [paletteFold, setPaletteFold] = React.useState({ node: true, edge: true })
+      const [sliceForm, setSliceForm] = React.useState({ strategy: 'semantic', params: { groupBy: 'class', classes: [], predicates: [], namespaces: [], namedGraphs: [] } })
       const fileInputRef = React.useRef(null)
       const fileRef = React.useRef(null)
 
@@ -1187,8 +1361,11 @@ window.__ModuleLoader__.load({
         }
 
         if (/^https?:\/\//i.test(value)) {
-          // http(s) URL
-          finish({ kind: 'url', url: value, format }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
+          // http(s) URL (browser fetch, or server streaming when enabled).
+          finish({ kind: 'url', url: value, format, serverLoad: data.serverLoad === true, limit: data.serverLimit }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
+        } else if (data.serverLoad === true && value !== '') {
+          // Server-side streaming: a local filesystem path.
+          finish({ kind: 'url', url: value, format, serverLoad: true, limit: data.serverLimit }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
         } else if (fileRef.current !== null) {
           // Local file picked via the browse button.
           const file = fileRef.current
@@ -1231,16 +1408,10 @@ window.__ModuleLoader__.load({
         const file = event.target.files && event.target.files[0]
         event.target.value = ''
         if (!file) return
-        // Guard against oversized files: the browser (FileReader + V8 strings)
-        // cannot reliably hold a multi-hundred-MiB document, and reading it
-        // would fail or silently fall back to the demo data.
-        if (typeof file.size === 'number' && file.size > MAX_FILE_SIZE) {
-          setError(en.fileTooLarge(Math.round(file.size / 1048576), Math.round(MAX_FILE_SIZE / 1048576)))
-          fileRef.current = null
-          return
-        }
         // Retain the File object and put its name into the source field; the
-        // actual text is read when the user clicks Load.
+        // actual text is read when the user clicks Load. (For very large files,
+        // prefer the "Load on the server" streaming path, which reads the file
+        // in chunks on the Host instead of in the browser.)
         fileRef.current = file
         setUrl(file.name)
         setError(null)
@@ -1280,6 +1451,128 @@ window.__ModuleLoader__.load({
         persistViewState(next)
       }
 
+      // ---- slicing -------------------------------------------------------
+      const isIterable = (v) => v !== null && v !== undefined && typeof v[Symbol.iterator] === 'function'
+      const namespaceOptions = kg !== null && isIterable(kg.namespaces)
+        ? [...kg.namespaces].sort().map((ns) => ({ id: ns, label: ns === '' ? '(no namespace)' : ns }))
+        : []
+      const namedGraphOptions = kg !== null && isIterable(kg.namedGraphs)
+        ? [...kg.namedGraphs].sort().map((g) => ({ id: g, label: g }))
+        : []
+      const sliceFormParams = sliceForm.params ?? {}
+
+      const setSliceParam = (key, value) => {
+        setSliceForm((prev) => ({ ...prev, params: { ...(prev.params ?? {}), [key]: value } }))
+      }
+      const setSliceStrategy = (strategy) => {
+        setSliceForm((prev) => {
+          const params = { ...(prev.params ?? {}) }
+          if (strategy === 'summarize' && (params.groupBy === undefined || params.groupBy === 'class' || params.groupBy === 'namespace' || params.groupBy === 'namedGraph' || params.groupBy === 'predicate')) params.groupBy = 'type'
+          return { strategy, params }
+        })
+      }
+
+      const applySlice = () => {
+        setError(null)
+        const params = normalizeSliceParams(sliceForm.strategy, sliceFormParams)
+        const next = { ...store.getSnapshot().viewState, slice: { strategy: sliceForm.strategy, params } }
+        store.setViewState(next)
+        persistViewState(next)
+      }
+      const clearSlice = () => {
+        const next = { ...store.getSnapshot().viewState, slice: null }
+        store.setViewState(next)
+        persistViewState(next)
+      }
+
+      const sliceParamsFields = () => {
+        const sf = sliceForm.strategy
+        if (sf === 'semantic') {
+          return [
+            h('div', { className: 'dsw-kgv-field', key: 'class' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceClassFilter),
+              h('select', { className: 'dsw-kgv-select', value: sliceFormParams.classes?.[0] ?? '', onChange: (e) => setSliceParam('classes', e.target.value ? [e.target.value] : []) },
+                [h('option', { key: '', value: '' }, en.allOption)].concat(classOptions.map((o) => h('option', { key: o.id, value: o.id }, o.label))))),
+            h('div', { className: 'dsw-kgv-field', key: 'predicate' },
+              h('label', { className: 'dsw-kgv-label' }, en.slicePredicateFilter),
+              h('select', { className: 'dsw-kgv-select', value: sliceFormParams.predicates?.[0] ?? '', onChange: (e) => setSliceParam('predicates', e.target.value ? [e.target.value] : []) },
+                [h('option', { key: '', value: '' }, en.allOption)].concat(relationOptions.map((o) => h('option', { key: o.predicate, value: o.predicate }, o.label))))),
+            h('div', { className: 'dsw-kgv-field', key: 'namespace' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceNamespaceFilter),
+              h('input', { type: 'text', className: 'dsw-kgv-input', value: Array.isArray(sliceFormParams.namespaces) ? sliceFormParams.namespaces.join(', ') : (sliceFormParams.namespaces ?? ''), placeholder: 'http://example.org/ns#', onChange: (e) => setSliceParam('namespaces', e.target.value) })),
+            namedGraphOptions.length > 0
+              ? h('div', { className: 'dsw-kgv-field', key: 'graph' },
+                  h('label', { className: 'dsw-kgv-label' }, en.sliceNamedGraphFilter),
+                  h('select', { className: 'dsw-kgv-select', value: sliceFormParams.namedGraphs?.[0] ?? '', onChange: (e) => setSliceParam('namedGraphs', e.target.value ? [e.target.value] : []) },
+                    [h('option', { key: '', value: '' }, en.allOption)].concat(namedGraphOptions.map((o) => h('option', { key: o.id, value: o.id }, o.label)))))
+              : null,
+            h('div', { className: 'dsw-kgv-field', key: 'groupBy' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceGroupBy),
+              h('select', { className: 'dsw-kgv-select', value: sliceFormParams.groupBy ?? '', onChange: (e) => setSliceParam('groupBy', e.target.value) },
+                [
+                  h('option', { key: '', value: '' }, en.sliceGroupByNone),
+                  h('option', { key: 'class', value: 'class' }, en.sliceGroupByClass),
+                  h('option', { key: 'namespace', value: 'namespace' }, en.sliceGroupByNamespace),
+                  h('option', { key: 'namedGraph', value: 'namedGraph' }, en.sliceGroupByNamedGraph),
+                  h('option', { key: 'predicate', value: 'predicate' }, en.sliceGroupByPredicate),
+                ])),
+          ]
+        }
+        if (sf === 'structural') {
+          return [
+            h('div', { className: 'dsw-kgv-field', key: 'focus' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceFocus),
+              h('input', { type: 'text', className: 'dsw-kgv-input', value: sliceFormParams.focusId ?? '', placeholder: 'http://example.org/entity', onChange: (e) => setSliceParam('focusId', e.target.value) })),
+            h('div', { className: 'dsw-kgv-field', key: 'depth' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceDepth),
+              h('input', { type: 'number', min: 1, max: 10, step: 1, className: 'dsw-kgv-input', value: sliceFormParams.depth ?? 2, onChange: (e) => setSliceParam('depth', e.target.value) })),
+            h('div', { className: 'dsw-kgv-field', key: 'budget' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceNodeBudget),
+              h('input', { type: 'number', min: 1, max: 100000, step: 1, className: 'dsw-kgv-input', value: sliceFormParams.nodeBudget ?? 200, onChange: (e) => setSliceParam('nodeBudget', e.target.value) })),
+            h('div', { className: 'dsw-kgv-field', key: 'limits' },
+              h('label', { className: 'dsw-kgv-label' }, en.slicePredicateLimits),
+              h('textarea', { className: 'dsw-kgv-corpora-box', style: { minHeight: 56 }, value: typeof sliceFormParams.predicateLimits === 'string' ? sliceFormParams.predicateLimits : JSON.stringify(sliceFormParams.predicateLimits ?? {}, null, 2), placeholder: '{"http://xmlns.com/foaf/0.1/knows": 3}', onChange: (e) => setSliceParam('predicateLimits', e.target.value) })),
+          ]
+        }
+        if (sf === 'summarize') {
+          return [
+            h('div', { className: 'dsw-kgv-field', key: 'groupBy' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceSummaryGroupBy),
+              h('select', { className: 'dsw-kgv-select', value: sliceFormParams.groupBy ?? 'type', onChange: (e) => setSliceParam('groupBy', e.target.value) },
+                [
+                  h('option', { key: 'type', value: 'type' }, en.sliceSummaryType),
+                  h('option', { key: 'structure', value: 'structure' }, en.sliceSummaryStructure),
+                  h('option', { key: 'full', value: 'full' }, en.sliceSummaryFull),
+                ])),
+            h('div', { className: 'dsw-kgv-field', key: 'maxClusters' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceMaxClusters),
+              h('input', { type: 'number', min: 1, max: 500, step: 1, className: 'dsw-kgv-input', value: sliceFormParams.maxClusters ?? 30, onChange: (e) => setSliceParam('maxClusters', e.target.value) })),
+          ]
+        }
+        if (sf === 'sparql') {
+          return [
+            h('div', { className: 'dsw-kgv-field', key: 'query' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceQuery),
+              h('textarea', { className: 'dsw-kgv-corpora-box', style: { minHeight: 90, fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }, value: sliceFormParams.query ?? '', placeholder: 'SELECT ?a ?b WHERE { ?a foaf:knows ?b . }', onChange: (e) => setSliceParam('query', e.target.value) }),
+              h('div', { className: 'dsw-kgv-hint' }, en.sliceQueryHint)),
+          ]
+        }
+        if (sf === 'shacl') {
+          return [
+            h('div', { className: 'dsw-kgv-field', key: 'shapeIds' },
+              h('label', { className: 'dsw-kgv-label' }, en.sliceShapeIds),
+              h('input', { type: 'text', className: 'dsw-kgv-input', value: Array.isArray(sliceFormParams.shapeIds) ? sliceFormParams.shapeIds.join(', ') : (sliceFormParams.shapeIds ?? ''), onChange: (e) => setSliceParam('shapeIds', e.target.value) })),
+            h('div', { className: 'dsw-kgv-hint', key: 'hint' }, en.sliceNoShapes),
+          ]
+        }
+        if (sf === 'owl') {
+          return [
+            h('div', { className: 'dsw-kgv-hint', key: 'hint' }, en.sliceOwlHint),
+          ]
+        }
+        return null
+      }
+
       const effectiveNodeColors = mergeNodeColors(data.nodeColors)
       const setNodeColor = (key, value) => patch({ nodeColors: { ...(data.nodeColors ?? {}), [key]: value } })
       const effectiveEdgeColors = mergeEdgeColors(data.edgeColors)
@@ -1290,12 +1583,15 @@ window.__ModuleLoader__.load({
         { key: 'resource', label: en.legendResource },
         { key: 'blank', label: en.legendBlank },
         { key: 'ghost', label: en.legendGhost },
+        { key: 'cluster', label: en.legendCluster },
       ]
       const edgeColorFields = [
         { key: 'edge', label: en.edgeDirect },
         { key: 'aggregate', label: en.edgeAggregate },
         { key: 'hierarchy', label: en.edgeHierarchy },
         { key: 'typeEdge', label: en.edgeType },
+        { key: 'axiom', label: en.edgeAxiom },
+        { key: 'shape', label: en.edgeShape },
       ]
 
       return h('div', null,
@@ -1353,7 +1649,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsw-kgv-source-row' },
             h('input', {
               type: 'text', className: 'dsw-kgv-input', value: url,
-              placeholder: 'https://…/graph.ttl or local file',
+              placeholder: 'https://…/graph.ttl, a local file, or a filesystem path (server load)',
               onChange: (event) => setUrl(event.target.value),
             }),
             h('button', {
@@ -1368,6 +1664,21 @@ window.__ModuleLoader__.load({
           h('select', { className: 'dsw-kgv-select', value: format, onChange: (event) => setFormat(event.target.value) },
             FORMATS.map((option) => h('option', { key: option.value, value: option.value }, option.label))),
         ),
+        h('div', { className: 'dsw-kgv-field' },
+          h('label', { className: 'dsw-kgv-label', style: { display: 'flex', alignItems: 'center', gap: 6 } },
+            h('input', { type: 'checkbox', checked: data.serverLoad === true, onChange: (event) => patch({ serverLoad: event.target.checked }) }),
+            en.serverLoadLabel)),
+        data.serverLoad === true
+          ? h('div', { className: 'dsw-kgv-field' },
+              h('label', { className: 'dsw-kgv-label' }, en.serverLimitLabel),
+              h('input', {
+                type: 'number', min: 1000, max: MAX_SERVER_LIMIT, step: 1000,
+                className: 'dsw-kgv-input',
+                value: data.serverLimit ?? DEFAULT_SERVER_LIMIT,
+                onChange: (event) => patch({ serverLimit: Number.parseInt(event.target.value, 10) || DEFAULT_SERVER_LIMIT }),
+              }),
+              h('div', { className: 'dsw-kgv-hint' }, `${en.serverLimitHint} ${en.serverLoadHint}`))
+          : null,
         h('div', { className: 'dsw-kgv-inline-buttons' },
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: load }, busy ? en.loadingAction : en.load),
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: loadExample }, en.example),
@@ -1447,12 +1758,62 @@ window.__ModuleLoader__.load({
             )
           : null,
 
+        kg !== null
+          ? h('div', { className: 'dsw-kgv-section' },
+              h('span', { className: 'dsw-kgv-label' }, en.sliceLabel),
+              h('div', { className: 'dsw-kgv-field' },
+                h('label', { className: 'dsw-kgv-label' }, en.sliceStrategy),
+                h('select', { className: 'dsw-kgv-select', value: sliceForm.strategy, onChange: (event) => setSliceStrategy(event.target.value) },
+                  Object.keys(SLICE_LABELS).map((key) => h('option', { key, value: key }, SLICE_LABELS[key])))),
+              sliceParamsFields(),
+              h('div', { className: 'dsw-kgv-inline-buttons' },
+                h('button', { type: 'button', className: 'dsw-kgv-button', onClick: applySlice }, en.sliceApply),
+                h('button', { type: 'button', className: 'dsw-kgv-button', onClick: clearSlice }, en.sliceClear)),
+              h('div', { className: 'dsw-kgv-hint' }, en.sliceExpandHint),
+            )
+          : null,
+
         h('div', { className: 'dsw-kgv-corpora' },
           h('span', { className: 'dsw-kgv-label' }, en.corporaLabel),
           h('textarea', { className: 'dsw-kgv-corpora-box', readOnly: true, value: corpora ?? '', placeholder: en.corporaPlaceholder }),
         ),
         h('button', { type: 'button', className: 'dsw-kgv-button', onClick: extract }, en.extract),
       )
+    }
+
+    function normalizeSliceParams(strategy, params) {
+      const p = params ?? {}
+      const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x !== '') : [])
+      const splitList = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
+      const num = (v, fb) => { const n = Number.parseInt(v, 10); return Number.isFinite(n) ? n : fb }
+      const out = {}
+      if (strategy === 'semantic') {
+        out.classes = list(p.classes)
+        out.predicates = list(p.predicates)
+        out.namespaces = Array.isArray(p.namespaces) ? list(p.namespaces) : splitList(p.namespaces)
+        out.namedGraphs = list(p.namedGraphs)
+        out.groupBy = ['class', 'namespace', 'namedGraph', 'predicate'].includes(p.groupBy) ? p.groupBy : null
+      } else if (strategy === 'structural') {
+        out.focusId = String(p.focusId ?? '').trim()
+        out.depth = num(p.depth, 2)
+        out.nodeBudget = num(p.nodeBudget, 200)
+        let limits = {}
+        if (typeof p.predicateLimits === 'string' && p.predicateLimits.trim() !== '') {
+          try { limits = JSON.parse(p.predicateLimits) } catch { limits = {} }
+        } else if (p.predicateLimits !== null && typeof p.predicateLimits === 'object') {
+          limits = p.predicateLimits
+        }
+        out.predicateLimits = limits !== null && typeof limits === 'object' ? limits : {}
+      } else if (strategy === 'summarize') {
+        out.groupBy = p.groupBy === 'structure' || p.groupBy === 'full' ? p.groupBy : 'type'
+        out.maxClusters = num(p.maxClusters, 30)
+      } else if (strategy === 'sparql') {
+        out.query = String(p.query ?? '')
+      } else if (strategy === 'shacl') {
+        out.shapeIds = Array.isArray(p.shapeIds) ? list(p.shapeIds) : splitList(p.shapeIds)
+      }
+      // 'owl' has no parameters.
+      return out
     }
 
     function summaryLines(stats, ontology, data) {

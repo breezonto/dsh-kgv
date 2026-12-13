@@ -22,6 +22,12 @@ import {
   thumbnailCacheName,
   thumbnailFileUrl,
 } from './src/thumbnail-helpers.js'
+import {
+  defaultSourceCacheDir,
+  defaultIndexCacheDir,
+  fetchRdfSource,
+} from './src/source-cache.js'
+import { streamRdf } from './src/rdf-loader.js'
 
 export const inject = ['plaza', 'tools', 'webServer']
 
@@ -46,12 +52,16 @@ export function kgvTransform(record) {
   const thumbnailCount = data.nodeThumbnails !== null && typeof data.nodeThumbnails === 'object'
     ? Object.keys(data.nodeThumbnails).length
     : 0
+  const activeSlice = data.viewState !== null && typeof data.viewState === 'object' ? data.viewState.slice : null
 
   const lines = [
     `Knowledge graph from ${url}: ${entities.length} entities, ${edgeCount} edges${literalCount > 0 ? `, ${literalCount} literal values` : ''}${thumbnailCount > 0 ? `, ${thumbnailCount} node thumbnails` : ''}.`,
   ]
   if (typeof oStats.classCount === 'number' && oStats.classCount > 0) {
     lines.push(`Ontology: ${oStats.classCount} classes, ${oStats.instanceCount ?? 0} instances, ${oStats.propertyCount ?? 0} properties.`)
+  }
+  if (activeSlice !== null && typeof activeSlice === 'object' && typeof activeSlice.strategy === 'string') {
+    lines.push(`Active slice: ${activeSlice.strategy}.`)
   }
   if (entities.length > 0) lines.push(`Entities: ${entities.join(', ')}`)
   if (relations.length > 0) lines.push(`Relations: ${relations.join(', ')}`)
@@ -152,6 +162,62 @@ export function apply(ctx) {
     },
   })
   ctx.effect(() => routeDispose, 'kgv: thumbnail route')
+
+  // Server-side RDF source fetch + cache: the browser can load large or
+  // non-CORS documents through this proxy, with the raw text cached to disk so
+  // repeat loads are lazy (see `fetchRdfSource` in src/source-cache.js).
+  const sourceRouteDispose = ctx.webServer.register({
+    kind: 'prefix',
+    path: '/api/kgv-source',
+    handler: async (req, res) => {
+      try {
+        const url = new URL(req.url ?? '/', 'http://x')
+        const method = (req.method ?? 'GET').toUpperCase()
+
+        if (method === 'POST' && url.pathname === '/api/kgv-source/fetch') {
+          const body = JSON.parse((await readBody(req)) || '{}')
+          const source = String(body.url ?? '').trim()
+          if (source === '') { json(res, 400, { error: 'url is required' }); return }
+          const dir = String(body.cacheDir ?? '').trim() !== '' ? String(body.cacheDir).trim() : defaultSourceCacheDir(process.env)
+          const result = await fetchRdfSource(source, { cacheDir: dir })
+          json(res, 200, { ok: true, text: result.text, cached: result.cached, cacheDir: dir })
+          return
+        }
+
+        // Streaming parse: accepts a local filesystem path or http(s) URL,
+        // streams it through the format-appropriate parser (never holding the
+        // whole document in memory), bounds ingestion with `limit`, and returns
+        // the parsed graph. Cached to ~/.dsh/kgv-index-cache.
+        if (method === 'POST' && url.pathname === '/api/kgv-source/parse') {
+          const body = JSON.parse((await readBody(req)) || '{}')
+          const path = String(body.path ?? '').trim()
+          const sourceUrl = String(body.url ?? '').trim()
+          if (path === '' && sourceUrl === '') { json(res, 400, { error: 'path or url is required' }); return }
+          const format = String(body.format ?? 'auto')
+          const limit = Number.isFinite(body.limit) && body.limit > 0 ? body.limit : 200000
+          const result = await streamRdf({
+            path: path !== '' ? path : null,
+            url: sourceUrl !== '' ? sourceUrl : null,
+            format,
+            limit,
+            cacheDir: defaultIndexCacheDir(process.env),
+          })
+          json(res, 200, { ok: true, kg: result.kg, count: result.count, truncated: result.truncated, cached: result.cached })
+          return
+        }
+
+        if (method === 'GET' && url.pathname === '/api/kgv-source/default-dir') {
+          json(res, 200, { dir: defaultSourceCacheDir(process.env) })
+          return
+        }
+
+        json(res, 404, { error: 'unknown route' })
+      } catch (error) {
+        json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  })
+  ctx.effect(() => sourceRouteDispose, 'kgv: source route')
 
   const toolDispose = ctx.tools.register(defineTool({
     name: 'kgv_set_node_thumbnail',

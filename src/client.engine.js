@@ -102,6 +102,7 @@ window.__ModuleLoader__.load({
       resource: '#a855f7',
       blank: '#f59e0b',
       ghost: '#94a3b8',
+      cluster: '#38bdf8',
     }
 
     function normalizeNodeColors(colors) {
@@ -119,9 +120,11 @@ window.__ModuleLoader__.load({
     // background. Overridable via the editor's palette widget.
     const DEFAULT_EDGE_COLORS = {
       edge: '#b9c4d6',       // direct (relationship) edges
-      aggregate: '#7cc4ff',  // class↔class aggregated edges
+      aggregate: '#7cc4ff',  // class↔class / group↔group aggregated edges
       hierarchy: '#a5b4cc',  // subClassOf edges
       typeEdge: '#8b9bb4',   // rdf:type edges
+      axiom: '#fbbf24',      // OWL axiom / restriction unit edges
+      shape: '#34d399',      // SHACL shape / target edges
     }
 
     function normalizeEdgeColors(colors) {
@@ -149,10 +152,13 @@ window.__ModuleLoader__.load({
         resource: nodeColors.resource,
         blank: nodeColors.blank,
         ghost: nodeColors.ghost,
+        cluster: nodeColors.cluster,
         edge: edgeColors.edge,
         aggregate: edgeColors.aggregate,
         hierarchy: edgeColors.hierarchy,
         typeEdge: edgeColors.typeEdge,
+        axiom: edgeColors.axiom,
+        shape: edgeColors.shape,
       }
     }
 
@@ -165,6 +171,9 @@ window.__ModuleLoader__.load({
       if (node.kind === 'class') {
         size = clamp(12 + Math.sqrt(node.memberCount || 0) * 2, 13, 26)
         color = c.class
+      } else if (node.kind === 'cluster') {
+        size = clamp(12 + Math.sqrt(node.hiddenCount || 0) * 1.6, 13, 28)
+        color = c.cluster
       } else if (node.kind === 'ghost') {
         size = 6
         color = c.ghost
@@ -189,6 +198,12 @@ window.__ModuleLoader__.load({
       }
       if (edge.kind === 'type') {
         return { label: '', kind: 'type', color: c.typeEdge, size: 0.9, type: 'line' }
+      }
+      if (edge.kind === 'axiom') {
+        return { label: '', kind: 'axiom', color: c.axiom, size: 1.6, type: 'line' }
+      }
+      if (edge.kind === 'shape') {
+        return { label: '', kind: 'shape', color: c.shape, size: 1.4, type: 'line' }
       }
       // Direct edges carry no label by default (labels are shown only in
       // multi-select mode via the edgeReducer). The predicate + count are
@@ -240,11 +255,34 @@ window.__ModuleLoader__.load({
     /** Seed a circular layout, then refine with forceAtlas2 (fallback to circular). */
     function layoutGraph(g, deps, options = {}) {
       seedCircular(g)
+      const seed = options.seed
+      const fixed = options.fixed
+      if (seed !== null && typeof seed === 'object' && typeof seed.get === 'function') {
+        for (const [id, pos] of seed) {
+          if (g.hasNode(id) && pos !== null && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+            g.setNodeAttribute(id, 'x', pos.x)
+            g.setNodeAttribute(id, 'y', pos.y)
+          }
+        }
+      }
       try {
-        deps.forceAtlas2.assign(g, {
-          iterations: options.iterations ?? 150,
-          settings: options.settings ?? { gravity: 1, scalingRatio: 10, slowDown: 1, strongGravityMode: true, barnesHutOptimize: false },
-        })
+        if (deps !== null && typeof deps.forceAtlas2?.assign === 'function') {
+          deps.forceAtlas2.assign(g, {
+            iterations: options.iterations ?? 150,
+            settings: options.settings ?? { gravity: 1, scalingRatio: 10, slowDown: 1, strongGravityMode: true, barnesHutOptimize: false },
+          })
+        }
+        // Restore pinned positions after layout so expanding a cluster preserves
+        // the rest of the graph while new nodes settle around it.
+        if (fixed !== null && typeof fixed === 'object' && typeof fixed.forEach === 'function' && seed !== null && typeof seed === 'object' && typeof seed.get === 'function') {
+          for (const id of fixed) {
+            const pos = seed.get(id)
+            if (pos !== undefined && g.hasNode(id) && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+              g.setNodeAttribute(id, 'x', pos.x)
+              g.setNodeAttribute(id, 'y', pos.y)
+            }
+          }
+        }
         if (!positionsValid(g)) seedCircular(g)
       } catch (error) {
         console.warn('dsh-kgv: forceAtlas2 layout failed, keeping circular layout', error)
@@ -471,6 +509,7 @@ window.__ModuleLoader__.load({
           if (typeof attrs.kind !== 'string') return
           let color = c.resource
           if (attrs.kind === 'class') color = c.class
+          else if (attrs.kind === 'cluster') color = c.cluster
           else if (attrs.kind === 'ghost') color = c.ghost
           else if (attrs.kind === 'blank') color = c.blank
           try {
@@ -490,6 +529,8 @@ window.__ModuleLoader__.load({
           if (attrs.kind === 'aggregate') color = c.aggregate
           else if (attrs.kind === 'hierarchy') color = c.hierarchy
           else if (attrs.kind === 'type') color = c.typeEdge
+          else if (attrs.kind === 'axiom') color = c.axiom
+          else if (attrs.kind === 'shape') color = c.shape
           try { graph.setEdgeAttribute(edge, 'color', color) } catch (error) { /* noop */ }
         })
         applyHighlight()
@@ -793,6 +834,16 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** Capture the current graph node coordinates (for layout-preserving expansion). */
+      function getNodePositions() {
+        const out = new Map()
+        if (graph === null) return out
+        graph.forEachNode((id, attrs) => {
+          if (Number.isFinite(attrs.x) && Number.isFinite(attrs.y)) out.set(id, { x: attrs.x, y: attrs.y })
+        })
+        return out
+      }
+
       function observeResize() {
         if (typeof window.ResizeObserver !== 'function' || container === null) return
         if (resizeObserver === null) {
@@ -804,7 +855,7 @@ window.__ModuleLoader__.load({
         resizeObserver.observe(container)
       }
 
-      async function render(view) {
+      async function render(view, opts = {}) {
         const seq = ++renderSeq
         await ensureDeps()
         if (disposed || seq !== renderSeq) return
@@ -817,7 +868,7 @@ window.__ModuleLoader__.load({
           thumbnailOverlay = null
         }
         graph = buildGraphology(view, deps, palette(nodeColors, edgeColors))
-        layoutGraph(graph, deps)
+        layoutGraph(graph, deps, { seed: opts.seed ?? null, fixed: opts.fixed ?? null })
         forcedNodes = new Set()
         // Reset label-placement state: it is recomputed against the new graph
         // and camera on the next render frame.
@@ -885,7 +936,7 @@ window.__ModuleLoader__.load({
         placedLabels = []
       }
 
-      return { render, fit, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture }
+      return { render, fit, destroy, setSelection, setColors, setEdgeColors, setThumbnails, capture, getNodePositions }
     }
 
     const KG_ENGINE_REGISTRY = { sigma: createSigmaEngine }
