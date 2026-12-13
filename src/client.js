@@ -592,9 +592,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     const styles = h('style', null, `
       .dsw-kgv-canvas { position: absolute; inset: 0; overflow: hidden;
-        background-color: var(--dsw-alias-bg-layer-1);
-        background-image: radial-gradient(circle, var(--dsw-alias-border-l2) 1px, transparent 1px);
-        background-size: 24px 24px; }
+        background-color: var(--dsw-alias-bg-base); }
       .dsw-kgv-canvas-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
       .dsw-kgv-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         padding: 24px; text-align: center; font-size: 13px; color: var(--dsw-alias-label-secondary);
@@ -1305,12 +1303,19 @@ window.__ModuleLoader__.load({
       const snapshot = useStore(store)
 
       const data = record ?? {}
-      const [url, setUrl] = React.useState(() => {
-        if (typeof data.url === 'string' && data.url.trim() !== '') return data.url
-        if (typeof data.fileName === 'string' && data.fileName !== '') return data.fileName
-        return DEFAULT_RDF_URL
-      })
-      const [format, setFormat] = React.useState(data.format ?? 'auto')
+      // The source URL/format fields derive from the persisted record so that
+      // re-mounting the editor (e.g. switching tabs away and back) always shows
+      // the *committed* source instead of a stale value or the demo default.
+      // A non-null draft overrides the committed value only while the user is
+      // editing, or after picking a local file that has not been loaded yet.
+      const persistedUrl = (typeof data.url === 'string' && data.url.trim() !== '') ? data.url
+        : (typeof data.fileName === 'string' && data.fileName !== '') ? data.fileName
+        : ''
+      const [urlDraft, setUrlDraft] = React.useState(null)
+      const url = urlDraft !== null ? urlDraft : (persistedUrl !== '' ? persistedUrl : DEFAULT_RDF_URL)
+      const persistedFormat = (typeof data.format === 'string' && data.format !== '') ? data.format : 'auto'
+      const [formatDraft, setFormatDraft] = React.useState(null)
+      const format = formatDraft !== null ? formatDraft : persistedFormat
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState(null)
       const [corpora, setCorpora] = React.useState(null)
@@ -1345,6 +1350,10 @@ window.__ModuleLoader__.load({
             const domain = await loadDomain()
             const snap = store.getSnapshot()
             patch({ ...persistPatch, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+            // Commit succeeded: drop the local draft so the fields mirror the
+            // persisted record (persistPatch carries url/format/fileName).
+            setUrlDraft(null)
+            setFormatDraft(null)
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err))
           } finally {
@@ -1390,6 +1399,8 @@ window.__ModuleLoader__.load({
               .then(() => {
                 const snap = store.getSnapshot()
                 patch({ url: '', format: 'text/n3', inline: text, baseIRI, fileName: undefined, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+                setUrlDraft(null)
+                setFormatDraft(null)
               })
           })
           .catch((err) => setError(err instanceof Error ? err.message : String(err)))
@@ -1405,7 +1416,7 @@ window.__ModuleLoader__.load({
         // prefer the "Load on the server" streaming path, which reads the file
         // in chunks on the Host instead of in the browser.)
         fileRef.current = file
-        setUrl(file.name)
+        setUrlDraft(file.name)
         setError(null)
       }
 
@@ -1642,7 +1653,7 @@ window.__ModuleLoader__.load({
             h('input', {
               type: 'text', className: 'dsw-kgv-input', value: url,
               placeholder: 'https://…/graph.ttl, a local file, or a filesystem path (server load)',
-              onChange: (event) => setUrl(event.target.value),
+              onChange: (event) => setUrlDraft(event.target.value),
             }),
             h('button', {
               type: 'button', className: 'dsw-kgv-browse', title: en.browse,
@@ -1653,7 +1664,7 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'dsw-kgv-field' },
           h('label', { className: 'dsw-kgv-label' }, en.formatLabel),
-          h('select', { className: 'dsw-kgv-select', value: format, onChange: (event) => setFormat(event.target.value) },
+          h('select', { className: 'dsw-kgv-select', value: format, onChange: (event) => setFormatDraft(event.target.value) },
             FORMATS.map((option) => h('option', { key: option.value, value: option.value }, option.label))),
         ),
         h('div', { className: 'dsw-kgv-field' },
