@@ -1,6 +1,5 @@
 # dsh-kgv
 
-![The Example of Knowledge Graph View](./assets/main-figure-1.png)
 ![The example of NCIT](./assets/ncit-figure.png)
 
 Ontology-driven knowledge-graph visualization and management for
