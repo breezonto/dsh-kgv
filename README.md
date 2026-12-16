@@ -52,10 +52,39 @@ view.
   the first `N` triples in file order; offset-paging and a full disk-backed index
   are documented as future work in
   [`docs/requirements/REQ-7.md`](docs/requirements/REQ-7.md).
-- An **editor** (Plaza's right sidebar) for the RDF source URL + format, an
-  example ontology, the graph/ontology summary, filters, and LLM-readable
-  corpora extraction.
+- **Configuration import via Plaza's Open button** — a JSON configuration
+  supplies graph metadata and the RDF URL (plus optional format / server-load
+  settings); the graph loads immediately. A configuration saved by Plaza's
+  **Save configuration** can be re-imported too. The old right-panel source URL
+  input is gone, and the Save configuration path row is hidden for the
+  Knowledge Graph view.
+- An **editor** (Plaza's right sidebar) for the format and reload controls, an
+  example ontology, the imported metadata, the graph/ontology summary, filters,
+  and LLM-readable corpora extraction.
 - Persistence of the source and summary across chat sessions via Plaza.
+
+## Configuration JSON
+
+Open a JSON configuration through Plaza's top-bar **Open** button. A minimal
+configuration is:
+
+```json
+{
+  "metadata": {
+    "title": "Example knowledge graph",
+    "description": "Imported metadata"
+  },
+  "url": "https://example.org/graph.ttl"
+}
+```
+
+Optional source fields are `format` (`auto`, `text/n3`,
+`application/n-triples`, `application/rdf+xml`), `serverLoad` (stream through
+the Host loader), and `serverLimit` (quad prefix bound). `rdfUrl`, `rdf_url`,
+`rdf`, `sourceUrl`, or `source_url` are accepted as URL aliases, and the URL may
+live inside `metadata`, `source`, `rdf`, or `graph`. A Plaza-saved configuration
+(`{ schemaVersion, data: { url, metadata, ... } }`) is unwrapped and its
+provider record is restored.
 
 ## Portability design
 
@@ -64,6 +93,7 @@ The browser half is split into package-local chunks (loaded on demand through
 
 | Chunk | Responsibility |
 |---|---|
+| `src/client.config.js` | Imported JSON configuration normalization (metadata + RDF URL; direct or Plaza envelope). |
 | `src/client.rdf.js` | RDF parsing + raw `KnowledgeGraph` build, named graphs + compact quads (layer 1). |
 | `src/client.ontology.js` | Ontology extraction, classification, hierarchy (layer 2). |
 | `src/client.semantic.js` | Summarization + semantic LOD view selection + filtering (layer 3). |

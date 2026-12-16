@@ -15,6 +15,7 @@ browser                                          Host process
 ┌──────────────────────────────────────────┐     ┌──────────────────────────────────┐
 │ client.js  (entry)                       │     │ index.js                          │
 │   per-tab store + React canvas/editor    │     │   plaza.registerProvider({        │
+│   └─ require.async('./client.config.js') │     │                                   │
 │   └─ require.async('./client.rdf.js')    │     │     id: 'kgv',                    │
 │   └─ require.async('./client.ontology.js')     │     label, description,           │
 │   └─ require.async('./client.semantic.js')     │     transform: kgvTransform,      │
@@ -49,6 +50,21 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 `buildOntology` and `selectView` never mutate the source `KnowledgeGraph`.
 
 ## Module boundaries
+
+### `client.config.js` — imported configuration
+
+- `parseConfigDocument(document)` normalizes a JSON configuration imported
+  through Plaza's top-bar **Open** button. It accepts a direct configuration
+  (`metadata` + RDF URL, with optional format and server-load fields) or a
+  Plaza-saved envelope whose `data` object is the provider record.
+- URLs may be `url`, `rdfUrl`, `rdf_url`, `rdf`, `graphUrl`, `sourceUrl`,
+  `source_url`, or a `source` / `rdf` / `graph` nested object; metadata may
+  carry the URL too. The normalized result is
+  `{ url, format, serverLoad, serverLimit, metadata, record }`.
+- A direct configuration whose metadata is not under `metadata` keeps the
+  remaining top-level fields as metadata. A saved Plaza envelope keeps its
+  envelope fields (`schemaVersion`, `tabLabel`, `editor`, …) as metadata when
+  the provider record has no explicit `metadata`.
 
 ### `client.rdf.js` — RDF data access and processing
 
@@ -162,7 +178,12 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 - A **per-tab store** (`getStore(providerId)`) holding `{ status, kg, ontology,
   viewState }`, plus a shared domain cache that dedupes fetch/parse across tabs.
 - React `KnowledgeGraphCanvas` (breadcrumb, legend, inspector) and
-  `KnowledgeGraphEditor` (source, format, example, summary, filters, corpora).
+  `KnowledgeGraphEditor` (format/reload, example, imported metadata, summary,
+  filters, corpora).
+- The canvas registers Plaza's `registerOpenFile` handler. The handler reads
+  the chosen JSON through `remote.workspaceFiles.readBytes`, calls
+  `parseConfigDocument`, persists metadata and source settings, and loads the
+  RDF URL immediately. The provider is registered with `openable: true`.
 - `apply(ctx)` registers the view into `plazaClient`.
 
 ### `src/rdf-loader.js` + `src/source-cache.js` — Host streaming load
@@ -180,8 +201,8 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 ## Data flow (persistence)
 
 ```
-first open (record = null)              user clicks Load / example
-  canvas resolveSource(record)            editor store.load(source)
+first open (record = null)              user clicks Open / Load / example
+  canvas resolveSource(record)            config.read → canvas.openFile
         └─ store.load(source)                   └─ fetch/parse (cached)
               └─ buildOntology → store          └─ onChange({ url/inline, stats, … })
               └─ selectView → engine.render          │

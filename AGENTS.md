@@ -10,13 +10,16 @@ The browser half is ontology-driven and split into **package-local chunks**
 (`client.*.js`) loaded on demand; the canvas renders RDF with
 [sigma.js](https://www.sigmajs.org), and the editor loads RDF (Turtle / N3 /
 N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
+Its RDF source is imported through Plaza's top-bar **Open** button as a JSON
+configuration carrying metadata and the RDF URL; the editor no longer has a
+source URL input.
 
 ## Critical DSH constraints (do not re-learn these the hard way)
 
 1. **A dependent plugin registers twice.** Host: `inject: ['plaza']` +
    `ctx.plaza.registerProvider({ id, label, description, transform })`.
    Client: `inject: ['plazaClient']` +
-   `ctx.plazaClient.register({ id, label, canvas, editor })`. Both ids are
+   `ctx.plazaClient.register({ id, label, canvas, editor, openable, hideConfigSave })`. Both ids are
    `'kgv'`.
 2. **Chunks, not one file.** The client half is split into package-local
    chunks loaded via `require.async('./client.<name>.js')`. Each chunk is a
@@ -40,6 +43,12 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
    (Turtle + N3) or `'application/n-triples'`; `detectFormat` auto-selects.
 9. **RDF is a multigraph** — the adapter builds a `MultiDirectedGraph`;
    parallel predicates between the same nodes are legal.
+10. **Importing a configuration reads a workspace file.** Plaza's Open dialog
+    passes the chosen path to the canvas's `registerOpenFile` handler. The
+    manifest must inject `@deepseek-ai/dsh-api-workspace-files` and
+    `@deepseek-ai/dsh-api-remotes`, the client must inject `remote` and
+    `remote.workspaceFiles`, and reads go through
+    `remote.workspaceFiles.readBytes(sessionId, path, {}, signal)`.
 
 ## Where things live
 
@@ -48,6 +57,7 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `kgv_set_node_thumbnail` tool, the `/api/kgv-thumbnails` route, and the `/api/kgv-source` source-fetch + streaming-parse routes. |
 | `src/thumbnail-helpers.js` | Host-side thumbnail helpers (cache/upload/persist), unit-tested without DSH. |
 | `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `src/client.config.js` | Chunk: normalizes an imported JSON configuration (metadata + RDF URL; direct or Plaza-saved envelope). |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
 | `src/client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
@@ -66,12 +76,20 @@ N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 
 - **Change the demo data:** edit `DEFAULT_RDF_URL` / `EXAMPLE_ONTOLOGY_TTL` in
   `src/client.rdf.js`.
+- **Import configuration:** the JSON may carry `metadata` plus `url` (or
+  `rdfUrl` / `rdf_url` / `rdf`), optional `format`, `serverLoad`, and
+  `serverLimit`; a Plaza-saved configuration envelope (`data` with the
+  provider record) is also accepted. The imported metadata is persisted as
+  `record.metadata` and shown in the editor.
 - **Add a graph engine:** implement `render/fit/destroy` in `src/client.engine.js`,
   register it in `KG_ENGINE_REGISTRY`, and select it in the canvas.
 - **Add an RDF parser:** implement `parse(text, { format, baseIRI })`, register
   it in `createRdfParsers`, and route the store's `load`.
 - **Add a semantic level:** add a `state.level` branch in
   `src/client.semantic.js` `selectView`.
+- **Change the import config shape:** edit `src/client.config.js` and
+  `test/config.test.mjs`; the canvas open handler consumes
+  `parseConfigDocument()`'s result.
 - **After any change:** `plugin_manager` `set_plugin` with
   `target: 'include:kgv'`, `enabled: true` to recompose (toggle `false` then
   `true` to force a client-bundle re-read), then hard-refresh and open

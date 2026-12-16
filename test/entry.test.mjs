@@ -35,7 +35,7 @@ test('entry materializes and registers the kgv data view', () => {
   require.asset = (reference) => reference
 
   const exports = registration.factory(require)
-  assert.deepEqual(exports.inject, ['plazaClient'])
+  assert.deepEqual(exports.inject, ['plazaClient', 'remote', 'remote.workspaceFiles'])
   assert.equal(typeof exports.apply, 'function')
 
   let registered = null
@@ -52,4 +52,6 @@ test('entry materializes and registers the kgv data view', () => {
   assert.equal(registered.label, 'Knowledge Graph')
   assert.equal(typeof registered.canvas, 'function')
   assert.equal(typeof registered.editor, 'function')
+  assert.equal(registered.openable, true)
+  assert.equal(registered.hideConfigSave, true)
 })

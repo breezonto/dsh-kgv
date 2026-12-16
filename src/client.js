@@ -7,6 +7,7 @@
  * This entry is thin orchestration + presentation. The domain logic is split
  * into package-local chunks loaded on demand through `require.async`:
  *
+ *   client.config.js   — imported JSON configuration normalization
  *   client.rdf.js      — RDF parsing + raw KnowledgeGraph build (layer 1)
  *   client.ontology.js — ontology extraction / classification / hierarchy (layer 2)
  *   client.semantic.js — summarization + semantic LOD view selection (layer 3)
@@ -36,8 +37,11 @@ window.__ModuleLoader__.load({
     const FORCE_ATLAS2_URL = 'https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/+esm'
     const EXPORT_IMAGE_URL = 'https://cdn.jsdelivr.net/npm/@sigma/export-image@3.0.0/+esm'
     // Mirrors DEFAULT_RDF_URL in client.rdf.js (kept here so the editor can
-    // seed its URL field before the rdf chunk loads).
+    // fall back before the rdf chunk loads).
     const DEFAULT_RDF_URL = 'https://raw.githubusercontent.com/RDFLib/rdflib/main/test/data/timbl-card.n3'
+    // Client Remote namespace used to read an imported configuration file.
+    // Bound in `apply`, after this bundle's injections are available.
+    let remote = null
 
     // Demo thumbnail for the built-in FOAF card (Tim Berners-Lee). It is no
     // longer hard-coded as an always-on overlay: on first load it is downloaded,
@@ -130,15 +134,16 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** Read a local File's content as UTF-8 text. */
-    function readLocalText(file) {
-      return new Promise((resolve, reject) => {
-        if (file === null || typeof FileReader === 'undefined') { reject(new Error('no file')); return }
-        const reader = new FileReader()
-        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
-        reader.onerror = () => reject(new Error('could not read file'))
-        reader.readAsText(file)
-      })
+    /** Read a workspace file chosen through Plaza's Open dialog as UTF-8 text. */
+    async function readWorkspaceText(sessionId, path) {
+      if (sessionId === null || sessionId === undefined) throw new Error('No active Session to read the configuration file.')
+      if (remote === null || remote.workspaceFiles === null || remote.workspaceFiles === undefined) {
+        throw new Error('Workspace file access is unavailable.')
+      }
+      const controller = new AbortController()
+      const result = await remote.workspaceFiles.readBytes(sessionId, path, {}, controller.signal)
+      if (!result.ok) throw new Error((result.error && result.error.message) || 'Could not read the configuration file.')
+      return new TextDecoder('utf-8', { fatal: false }).decode(result.value.data)
     }
 
     /** Fetch an http(s) URL into a data URL, or resolve data URLs through. */
@@ -477,12 +482,12 @@ window.__ModuleLoader__.load({
       typeLabel: 'Type',
       namespacePrefix: 'prefix',
       sameAsLabel: 'owl:sameAs',
-      sourceLabel: 'RDF source (URL or file)',
+      configHint: 'Use Open in the top bar to import a JSON configuration (metadata and RDF URL). The imported source loads automatically.',
+      configImportFailed: 'Could not import configuration',
+      configInvalidJson: 'The configuration file is not valid JSON.',
       formatLabel: 'Format',
       load: 'Load',
-      browse: 'Browse',
       fileLoaded: 'Loaded from file',
-      invalidSource: 'Enter an http(s) URL, pick a local file with the 📁 button, or enable "Load on the server" and type a local filesystem path.',
       loadingAction: 'Loading…',
       example: 'Load example ontology',
       extract: 'Extract corpora',
@@ -490,6 +495,7 @@ window.__ModuleLoader__.load({
       corporaLabel: 'LLM-readable corpora',
       corporaPlaceholder: 'Extract the graph as text an LLM can read.',
       summaryLabel: 'Graph summary',
+      metadataLabel: 'Configuration metadata',
       noSummary: 'Load a source to see its summary.',
       errorHint: 'The persisted record could not be loaded; edits will overwrite it.',
       formatAuto: 'Auto-detect (Turtle / N3 / N-Triples / RDF/XML)',
@@ -697,13 +703,6 @@ window.__ModuleLoader__.load({
       .dsw-kgv-input, .dsw-kgv-select, .dsw-kgv-textarea { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
         font-size: 13px; line-height: 20px; padding: 4px 8px; }
-      .dsw-kgv-source-row { display: flex; align-items: center; gap: 6px; }
-      .dsw-kgv-source-row .dsw-kgv-input { flex: 1; min-width: 0; }
-      .dsw-kgv-browse { appearance: none; border: 1px solid var(--dsw-alias-border-l2);
-        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
-        font-size: 13px; line-height: 20px; padding: 4px 9px; border-radius: 6px; cursor: pointer; }
-      .dsw-kgv-browse:hover { background: var(--dsw-alias-bg-layer-1); }
-      .dsw-kgv-browse:disabled { opacity: 0.55; cursor: default; }
       .dsw-kgv-button { appearance: none; width: 100%; border: 1px solid var(--dsw-alias-border-l2);
         background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 13px;
         line-height: 24px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
@@ -713,6 +712,11 @@ window.__ModuleLoader__.load({
       .dsw-kgv-stats-box { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-base);
         color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
         font-size: 12px; line-height: 18px; padding: 8px; }
+      .dsw-kgv-metadata-box { margin: 0; width: 100%; max-height: 160px; overflow: auto; box-sizing: border-box;
+        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+        border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px; line-height: 16px; padding: 8px; white-space: pre-wrap; word-break: break-word; }
       .dsw-kgv-corpora { margin-top: 12px; }
       .dsw-kgv-corpora-box { width: 100%; box-sizing: border-box; min-height: 90px; resize: vertical;
         background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
@@ -760,7 +764,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     // Canvas
     // ---------------------------------------------------------------------
-    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, registerCapture, registerSerialize }) {
+    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, sessionId, registerCapture, registerSerialize, registerOpenFile }) {
       const store = getStore(providerId)
       const snapshot = useStore(store)
 
@@ -779,6 +783,8 @@ window.__ModuleLoader__.load({
       selectionRef.current = selection
 
       const data = record ?? {}
+      const dataRef = React.useRef(data)
+      dataRef.current = data
       const nodeColors = mergeNodeColors(data.nodeColors)
       const nodeColorsRef = React.useRef(nodeColors)
       nodeColorsRef.current = nodeColors
@@ -798,6 +804,66 @@ window.__ModuleLoader__.load({
         registerSerialize(() => serializeRef.current())
         return () => registerSerialize(null)
       }, [registerSerialize])
+
+      // Plaza's top-bar Open button calls this handler. The chosen file is a
+      // JSON configuration carrying metadata and the RDF URL; importing it
+      // replaces the old right-panel source input and loads the graph.
+      const openFileRef = React.useRef(null)
+      openFileRef.current = async (path) => {
+        try {
+          const { parseConfigDocument } = await loadChunk('config')
+          const text = await readWorkspaceText(sessionId, path)
+          let document
+          try {
+            document = JSON.parse(text)
+          } catch {
+            throw new Error(en.configInvalidJson)
+          }
+          const config = parseConfigDocument(document)
+          const latest = dataRef.current ?? {}
+          const base = config.record !== null ? { ...latest, ...config.record } : { ...latest }
+          const source = {
+            kind: 'url',
+            url: config.url,
+            format: config.format,
+            serverLoad: config.serverLoad === true,
+            limit: config.serverLimit ?? base.serverLimit,
+          }
+          const metadata = config.metadata !== null && config.metadata !== undefined
+            ? config.metadata
+            : (config.record !== null && config.record.metadata !== undefined ? config.record.metadata : null)
+          const next = {
+            ...base,
+            url: config.url,
+            format: config.format,
+            serverLoad: config.serverLoad === true,
+            serverLimit: source.limit,
+            inline: undefined,
+            baseIRI: undefined,
+            fileName: undefined,
+            metadata,
+          }
+          // Without a saved configuration record there is no persisted
+          // navigation to restore for the new source.
+          if (config.record === null) {
+            next.viewState = undefined
+            next.viewStateSource = undefined
+          }
+          await store.load(source)
+          const domain = await loadDomain()
+          const snap = store.getSnapshot()
+          onChange(persistSummary(next, source, snap, domain))
+          setSelected(null)
+          setSelection([])
+        } catch (error) {
+          throw new Error(`${en.configImportFailed}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      React.useEffect(() => {
+        if (typeof registerOpenFile !== 'function') return undefined
+        registerOpenFile((path) => openFileRef.current(path))
+        return () => registerOpenFile(null)
+      }, [registerOpenFile])
 
       // Persist the current navigation (viewState) into the record, tagged with
       // its source key so a reload can restore it only for the same source.
@@ -1303,16 +1369,10 @@ window.__ModuleLoader__.load({
       const snapshot = useStore(store)
 
       const data = record ?? {}
-      // The source URL/format fields derive from the persisted record so that
-      // re-mounting the editor (e.g. switching tabs away and back) always shows
-      // the *committed* source instead of a stale value or the demo default.
-      // A non-null draft overrides the committed value only while the user is
-      // editing, or after picking a local file that has not been loaded yet.
-      const persistedUrl = (typeof data.url === 'string' && data.url.trim() !== '') ? data.url
-        : (typeof data.fileName === 'string' && data.fileName !== '') ? data.fileName
-        : ''
-      const [urlDraft, setUrlDraft] = React.useState(null)
-      const url = urlDraft !== null ? urlDraft : (persistedUrl !== '' ? persistedUrl : DEFAULT_RDF_URL)
+      // The format selector derives from the persisted record so that
+      // re-mounting the editor (e.g. switching tabs away and back) always
+      // shows the committed format. A non-null draft covers the interval
+      // between changing the selector and pressing Load.
       const persistedFormat = (typeof data.format === 'string' && data.format !== '') ? data.format : 'auto'
       const [formatDraft, setFormatDraft] = React.useState(null)
       const format = formatDraft !== null ? formatDraft : persistedFormat
@@ -1322,8 +1382,12 @@ window.__ModuleLoader__.load({
       const [defaultDir, setDefaultDir] = React.useState('')
       const [paletteFold, setPaletteFold] = React.useState({ node: true, edge: true })
       const [sliceForm, setSliceForm] = React.useState({ strategy: 'semantic', params: { groupBy: 'class', classes: [], predicates: [], namespaces: [], namedGraphs: [] } })
-      const fileInputRef = React.useRef(null)
-      const fileRef = React.useRef(null)
+
+      // Keep the selector in sync when an imported configuration changes the
+      // persisted source/format.
+      React.useEffect(() => {
+        setFormatDraft(null)
+      }, [data.url, data.format])
 
       // Fetch the host's default thumbnail directory (~/.dsh/thumbnails) so the
       // field can show it as a placeholder before anything has been configured.
@@ -1340,7 +1404,8 @@ window.__ModuleLoader__.load({
       const persistViewState = (next) => onChange({ ...data, viewState: next, viewStateSource: sourceKeyFor(data) })
 
       const load = () => {
-        const value = (url || '').trim()
+        const value = (typeof data.url === 'string' ? data.url : '').trim()
+        const inline = (typeof data.inline === 'string' && data.inline.trim() !== '') ? data.inline : null
         setError(null)
         setBusy(true)
 
@@ -1350,9 +1415,6 @@ window.__ModuleLoader__.load({
             const domain = await loadDomain()
             const snap = store.getSnapshot()
             patch({ ...persistPatch, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
-            // Commit succeeded: drop the local draft so the fields mirror the
-            // persisted record (persistPatch carries url/format/fileName).
-            setUrlDraft(null)
             setFormatDraft(null)
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err))
@@ -1361,30 +1423,15 @@ window.__ModuleLoader__.load({
           }
         }
 
-        if (/^https?:\/\//i.test(value)) {
+        if (inline !== null) {
+          // Reload the in-memory example ontology.
+          finish({ kind: 'text', text: inline, baseIRI: data.baseIRI, format }, { url: '', format, inline, baseIRI: data.baseIRI, fileName: undefined })
+        } else if (value !== '') {
           // http(s) URL (browser fetch, or server streaming when enabled).
           finish({ kind: 'url', url: value, format, serverLoad: data.serverLoad === true, limit: data.serverLimit }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
-        } else if (data.serverLoad === true && value !== '') {
-          // Server-side streaming: a local filesystem path.
-          finish({ kind: 'url', url: value, format, serverLoad: true, limit: data.serverLimit }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
-        } else if (fileRef.current !== null) {
-          // Local file picked via the browse button.
-          const file = fileRef.current
-          readLocalText(file)
-            .then((text) => {
-              const baseIRI = `file://${file.name}`
-              finish({ kind: 'text', text, baseIRI, format }, { url: '', format, inline: text, baseIRI, fileName: file.name })
-            })
-            .catch((err) => { setError(err instanceof Error ? err.message : String(err)); setBusy(false) })
-        } else if (value === '') {
-          // No URL and no picked file: fall back to the default demo URL.
-          finish({ kind: 'url', url: DEFAULT_RDF_URL, format }, { url: DEFAULT_RDF_URL, format, inline: undefined, baseIRI: undefined, fileName: undefined })
         } else {
-          // A non-empty value that is neither an http(s) URL nor a picked file
-          // (e.g. a filesystem path). The browser cannot read that directly, so
-          // report it instead of silently loading the demo data.
-          setError(en.invalidSource)
-          setBusy(false)
+          // No source configured yet: fall back to the default demo URL.
+          finish({ kind: 'url', url: DEFAULT_RDF_URL, format }, { url: DEFAULT_RDF_URL, format, inline: undefined, baseIRI: undefined, fileName: undefined })
         }
       }
 
@@ -1399,25 +1446,11 @@ window.__ModuleLoader__.load({
               .then(() => {
                 const snap = store.getSnapshot()
                 patch({ url: '', format: 'text/n3', inline: text, baseIRI, fileName: undefined, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
-                setUrlDraft(null)
                 setFormatDraft(null)
               })
           })
           .catch((err) => setError(err instanceof Error ? err.message : String(err)))
           .finally(() => setBusy(false))
-      }
-
-      const onPickFile = (event) => {
-        const file = event.target.files && event.target.files[0]
-        event.target.value = ''
-        if (!file) return
-        // Retain the File object and put its name into the source field; the
-        // actual text is read when the user clicks Load. (For very large files,
-        // prefer the "Load on the server" streaming path, which reads the file
-        // in chunks on the Host instead of in the browser.)
-        fileRef.current = file
-        setUrlDraft(file.name)
-        setError(null)
       }
 
       const extract = () => {
@@ -1430,6 +1463,9 @@ window.__ModuleLoader__.load({
       const kg = snapshot.kg
       const ontology = snapshot.ontology
       const stats = kg?.stats ?? null
+      const metadata = data.metadata !== null && typeof data.metadata === 'object' && !Array.isArray(data.metadata)
+        ? data.metadata
+        : null
 
       const classOptions = ontology !== null
         ? [...ontology.classIds].map((id) => ({ id, label: ontologyLabel(ontology, id) })).sort((a, b) => a.label.localeCompare(b.label))
@@ -1599,6 +1635,7 @@ window.__ModuleLoader__.load({
 
       return h('div', null,
         styles,
+        h('div', { className: 'dsw-kgv-hint' }, en.configHint),
         h('div', { className: 'dsw-kgv-section' },
           h('div', { className: 'dsw-kgv-palette-head' },
             h('span', { className: 'dsw-kgv-label' }, en.colorsLabel),
@@ -1648,21 +1685,6 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'dsw-kgv-hint' }, en.exampleLoaded)
               : null),
         h('div', { className: 'dsw-kgv-field' },
-          h('label', { className: 'dsw-kgv-label' }, en.sourceLabel),
-          h('div', { className: 'dsw-kgv-source-row' },
-            h('input', {
-              type: 'text', className: 'dsw-kgv-input', value: url,
-              placeholder: 'https://…/graph.ttl, a local file, or a filesystem path (server load)',
-              onChange: (event) => setUrlDraft(event.target.value),
-            }),
-            h('button', {
-              type: 'button', className: 'dsw-kgv-browse', title: en.browse,
-              disabled: busy,
-              onClick: () => { if (fileInputRef.current !== null) fileInputRef.current.click() },
-            }, '📁'),
-          ),
-        ),
-        h('div', { className: 'dsw-kgv-field' },
           h('label', { className: 'dsw-kgv-label' }, en.formatLabel),
           h('select', { className: 'dsw-kgv-select', value: format, onChange: (event) => setFormatDraft(event.target.value) },
             FORMATS.map((option) => h('option', { key: option.value, value: option.value }, option.label))),
@@ -1686,17 +1708,18 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: load }, busy ? en.loadingAction : en.load),
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: loadExample }, en.example),
         ),
-        h('input', {
-          ref: fileInputRef, type: 'file',
-          accept: '.ttl,.n3,.nt,.owl,.rdf,.trig,.turtle,.jsonld,text/turtle,text/n3,application/n-triples,application/rdf+xml,application/owl+xml',
-          style: { display: 'none' }, disabled: busy, onChange: onPickFile,
-        }),
         error !== null ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, `${en.loadFailed}: ${error}`) : null,
 
         h('div', { className: 'dsw-kgv-stats' },
           h('span', { className: 'dsw-kgv-label' }, en.summaryLabel),
           h('div', { className: 'dsw-kgv-stats-box' },
             stats === null ? en.noSummary : summaryLines(stats, ontology, data))),
+
+        metadata !== null
+          ? h('div', { className: 'dsw-kgv-section' },
+              h('span', { className: 'dsw-kgv-label' }, en.metadataLabel),
+              h('pre', { className: 'dsw-kgv-metadata-box' }, JSON.stringify(metadata, null, 2)))
+          : null,
 
         ontology !== null
           ? h('div', { className: 'dsw-kgv-section' },
@@ -1841,8 +1864,9 @@ window.__ModuleLoader__.load({
     // Registration
     // ---------------------------------------------------------------------
     return {
-      inject: ['plazaClient'],
+      inject: ['plazaClient', 'remote', 'remote.workspaceFiles'],
       apply(ctx) {
+        remote = ctx.remote
         const plaza = ctx.plazaClient
         if (plaza === undefined || typeof plaza.register !== 'function') {
           console.error('dsh-kgv: plazaClient is not available; the knowledge-graph view was not registered')
@@ -1853,6 +1877,8 @@ window.__ModuleLoader__.load({
           label: 'Knowledge Graph',
           canvas: KnowledgeGraphCanvas,
           editor: KnowledgeGraphEditor,
+          openable: true,
+          hideConfigSave: true,
         })
         ctx.effect(() => dispose, 'kgv: plaza data view')
       },

@@ -14,6 +14,7 @@
     "index.js",
     "src/client.js",
     "src/client.rdf.js",
+    "src/client.config.js",
     "src/client.ontology.js",
     "src/client.semantic.js",
     "src/client.slicing.js",
@@ -33,12 +34,19 @@
     "n3": "2.13.12",
     "rdfxml-streaming-parser": "2.4.0"
   },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1"
+  },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@local/dsh-plaza"]
+      "inject": [
+        "@local/dsh-plaza",
+        "@deepseek-ai/dsh-api-workspace-files",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
     }
   }
 }

@@ -16,6 +16,7 @@
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `/api/kgv-thumbnails` route (upload/cache/serve + default-dir), and the `kgv_set_node_thumbnail` tool. |
 | `src/thumbnail-helpers.js` | Host-side thumbnail helpers (default `~/.dsh/thumbnails`, cache/upload/persist) + the `kgv_set_node_thumbnail` tool logic. |
 | `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `src/client.config.js` | Chunk: imported JSON configuration normalization (metadata + RDF URL). |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
 | `src/client.semantic.js` | Chunk: summarization + semantic LOD + filtering (layer 3). |
@@ -64,7 +65,7 @@ cd test && npm install && node --test
   `window.__ModuleLoader__.load` registration in the current realm and
   materializes its factory with a strict `require` stub.
 - `test/rdf.test.mjs`, `ontology.test.mjs`, `semantic.test.mjs`,
-  `engine.test.mjs`, `entry.test.mjs` — unit + smoke tests.
+  `engine.test.mjs`, `config.test.mjs`, `entry.test.mjs` — unit + smoke tests.
 - `test/integration.test.mjs` — real `timbl-card.n3` → n3 → ontology → LOD →
   graphology build + layout (skips cleanly offline).
 
@@ -97,7 +98,9 @@ are also devDependencies so the tests can inject the same modules.
 7. In the editor's **Node colors / Link colors** palette, change a node or edge
    kind's color (it updates the graph immediately and persists); **Reset**
    restores the defaults.
-8. Edit the URL + **Load**; switch **Format** to `N-Triples` for an `.nt` URL.
+8. Import a configuration JSON with Plaza's top-bar **Open** button (metadata +
+   RDF URL); switch **Format** to `N-Triples` and press **Load** to re-load the
+   imported URL with that format.
 9. **Extract corpora** shows the LLM-readable summary (now includes the
    ontology).
 10. Select a node → its top-left card shows a **Thumbnail** row: **Upload image**
