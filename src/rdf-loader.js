@@ -162,7 +162,7 @@ export function detectRdfFormat(source, requested) {
   if (requested === 'application/n-triples') return 'application/n-triples'
   if (requested === 'application/trig') return 'application/trig'
   if (requested === 'text/turtle' || requested === 'text/n3') return 'text/turtle'
-  if (/\.(owl|rdf|xml)$/i.test(s)) return 'application/rdf+xml'
+  if (/\.(owl|rdf|rdfxml|xml)$/i.test(s)) return 'application/rdf+xml'
   if (/\.(nt)$/i.test(s)) return 'application/n-triples'
   if (/\.(trig)$/i.test(s)) return 'application/trig'
   return 'text/turtle'

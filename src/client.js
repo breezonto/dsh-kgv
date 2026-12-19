@@ -22,6 +22,9 @@ window.__ModuleLoader__.load({
   id: '@local/dsh-kgv',
   factory(require) {
     const React = require('react')
+    // react-dom is a shared platform module (used for portals); the explorer
+    // dialog portals to <body> so it sits above Plaza's stacked overlays.
+    const ReactDOM = require('react-dom')
     const h = React.createElement
 
     // ---------------------------------------------------------------------
@@ -340,6 +343,36 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' && /^https?:\/\//i.test(value)
     }
 
+    // Raw RDF documents (as opposed to JSON configuration files) are recognized
+    // by their extension so a file chosen through Plaza's Open button or the
+    // editor's file explorer can be loaded directly.
+    const RDF_FILE_PATTERN = /\.(ttl|turtle|n3|nt|trig|rdf|rdfxml|owl|xml)$/i
+
+    function isRdfFileName(path) {
+      return RDF_FILE_PATTERN.test(String(path ?? ''))
+    }
+
+    function basename(path) {
+      const parts = String(path ?? '').split(/[\\/]/)
+      return parts[parts.length - 1] || String(path ?? '')
+    }
+
+    /** Join an absolute directory and a child name with `/`. */
+    function joinPath(dir, name) {
+      const base = String(dir ?? '')
+      const child = String(name ?? '')
+      if (base === '') return child
+      if (child === '') return base
+      return base.endsWith('/') ? `${base}${child}` : `${base}/${child}`
+    }
+
+    /** Parent directory of an absolute path; `/` for a top-level entry. */
+    function parentPath(path) {
+      const trimmed = String(path ?? '').replace(/\/+$/, '')
+      const idx = trimmed.lastIndexOf('/')
+      return idx <= 0 ? '/' : trimmed.slice(0, idx)
+    }
+
     function clamp(value, min, max) {
       return Math.max(min, Math.min(max, value))
     }
@@ -482,9 +515,32 @@ window.__ModuleLoader__.load({
       typeLabel: 'Type',
       namespacePrefix: 'prefix',
       sameAsLabel: 'owl:sameAs',
-      configHint: 'Use Open in the top bar to import a JSON configuration (metadata and RDF URL). The imported source loads automatically.',
+      configHint: 'Use Open in the top bar to import a JSON configuration (metadata and RDF URL) or a raw RDF file. The imported source loads automatically.',
       configImportFailed: 'Could not import configuration',
       configInvalidJson: 'The configuration file is not valid JSON.',
+      sourceLabel: 'RDF data',
+      sourcePlaceholder: 'https://…/graph.ttl or /path/to/graph.ttl',
+      sourceHint: 'Enter an http(s) URL or a local file path, or browse the filesystem. Local paths stream through the Host parser; URLs load in the browser unless "Load on the server" is enabled.',
+      browse: 'Browse files',
+      explorerTitle: 'Choose an RDF file',
+      explorerHome: 'Home',
+      explorerUp: 'Up',
+      explorerGo: 'Go',
+      explorerPathPlaceholder: 'Type a folder path and press Enter',
+      explorerSearchPlaceholder: 'Search files under this folder',
+      explorerLoading: 'Reading…',
+      explorerEmpty: 'Empty directory',
+      explorerNoSession: 'No active Session, so files cannot be listed.',
+      explorerUnavailable: 'File explorer is unavailable (terminal access is not available).',
+      explorerError: 'Could not list files',
+      explorerTruncated: 'Showing the first 200 results; narrow the search to see the rest.',
+      explorerListingTruncated: 'Too many entries; showing only the first 2000.',
+      explorerSearchResults: (n) => `${n} result${n === 1 ? '' : 's'}`,
+      explorerSearchEmpty: 'No matching files.',
+      explorerSearchError: 'Search failed',
+      explorerShowHidden: 'Hidden',
+      explorerClose: 'Close',
+      explorerFileHint: 'Select an RDF file to load it.',
       formatLabel: 'Format',
       load: 'Load',
       fileLoaded: 'Loaded from file',
@@ -703,6 +759,54 @@ window.__ModuleLoader__.load({
       .dsw-kgv-input, .dsw-kgv-select, .dsw-kgv-textarea { width: 100%; box-sizing: border-box; background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px;
         font-size: 13px; line-height: 20px; padding: 4px 8px; }
+      .dsw-kgv-source-row { display: flex; align-items: center; gap: 6px; }
+      .dsw-kgv-source-row .dsw-kgv-input { flex: 1; min-width: 0; }
+      .dsw-kgv-browse { appearance: none; border: 1px solid var(--dsw-alias-border-l2);
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+        font-size: 13px; line-height: 20px; padding: 4px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+      .dsw-kgv-browse:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-browse:disabled { opacity: 0.55; cursor: default; }
+      .dsw-kgv-modal-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center;
+        justify-content: center; padding: 24px; background: rgba(0,0,0,0.45); }
+      .dsw-kgv-explorer { width: min(680px, 100%); max-height: min(70vh, 640px); display: flex; flex-direction: column;
+        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+        border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px;
+        box-shadow: 0 12px 40px rgba(0,0,0,0.35); font-size: 13px; overflow: hidden; }
+      .dsw-kgv-explorer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .dsw-kgv-explorer-title { font-weight: 600; font-size: 13px; }
+      .dsw-kgv-explorer-close { appearance: none; border: 0; background: transparent;
+        color: var(--dsw-alias-label-secondary); font-size: 18px; line-height: 20px;
+        padding: 0 4px; cursor: pointer; border-radius: 5px; }
+      .dsw-kgv-explorer-close:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
+      .dsw-kgv-explorer-search { padding: 8px 12px 0; }
+      .dsw-kgv-explorer-search .dsw-kgv-input { width: 100%; }
+      .dsw-kgv-explorer-toolbar { display: flex; align-items: center; gap: 4px; padding: 8px 12px;
+        border-bottom: 1px solid var(--dsw-alias-border-l1); }
+      .dsw-kgv-explorer-navbtn { appearance: none; border: 1px solid var(--dsw-alias-border-l1);
+        background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+        font-size: 12px; line-height: 20px; min-width: 24px; padding: 1px 7px;
+        border-radius: 6px; cursor: pointer; }
+      .dsw-kgv-explorer-navbtn:hover { background: var(--dsw-alias-bg-layer-1); }
+      .dsw-kgv-explorer-navbtn:disabled { opacity: 0.55; cursor: default; }
+      .dsw-kgv-explorer-pathfield { flex: 1; min-width: 0; font-size: 12px;
+        line-height: 18px; padding: 2px 6px; }
+      .dsw-kgv-explorer-hidden { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+        font-size: 11px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+      .dsw-kgv-explorer-list { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
+      .dsw-kgv-explorer-row { appearance: none; border: 0; background: transparent; display: flex; align-items: center;
+        gap: 6px; width: 100%; text-align: left; color: var(--dsw-alias-label-primary);
+        font-size: 12px; line-height: 24px; padding: 2px 8px; border-radius: 5px; cursor: pointer; }
+      .dsw-kgv-explorer-row:hover { background: var(--dsw-alias-bg-layer-2); }
+      .dsw-kgv-explorer-row:disabled { opacity: 0.55; cursor: default; }
+      .dsw-kgv-explorer-row-kind { flex: none; width: 16px; text-align: center; color: var(--dsw-alias-label-secondary); }
+      .dsw-kgv-explorer-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dsw-kgv-explorer-row-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        color: var(--dsw-alias-label-secondary); font-size: 11px; }
+      .dsw-kgv-explorer-note { padding: 9px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+      .dsw-kgv-explorer-note-error { color: var(--dsw-alias-state-error-primary); }
+      .dsw-kgv-explorer-footer { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+        border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12px; color: var(--dsw-alias-label-secondary); }
       .dsw-kgv-button { appearance: none; width: 100%; border: 1px solid var(--dsw-alias-border-l2);
         background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 13px;
         line-height: 24px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
@@ -805,12 +909,52 @@ window.__ModuleLoader__.load({
         return () => registerSerialize(null)
       }, [registerSerialize])
 
-      // Plaza's top-bar Open button calls this handler. The chosen file is a
-      // JSON configuration carrying metadata and the RDF URL; importing it
-      // replaces the old right-panel source input and loads the graph.
+      // Plaza's top-bar Open button calls this handler. A JSON configuration
+      // carries metadata and the RDF URL and loads immediately; a raw RDF file
+      // (Turtle/N3/N-Triples/RDF/XML) is streamed from the Host and loaded too.
       const openFileRef = React.useRef(null)
       openFileRef.current = async (path) => {
+        const rawRdf = isRdfFileName(path)
         try {
+          if (rawRdf) {
+            if (sessionId === null || sessionId === undefined) throw new Error(en.explorerNoSession)
+            if (remote === null || remote.workspaceFiles === null || remote.workspaceFiles === undefined
+              || typeof remote.workspaceFiles.stat !== 'function') {
+              throw new Error(en.explorerUnavailable)
+            }
+            const controller = new AbortController()
+            const stat = await remote.workspaceFiles.stat(sessionId, path, controller.signal)
+            if (!stat.ok) throw new Error((stat.error && stat.error.message) || en.explorerError)
+            const absolutePath = stat.value.absolutePath
+            const latest = dataRef.current ?? {}
+            const source = {
+              kind: 'url',
+              url: absolutePath,
+              format: 'auto',
+              serverLoad: true,
+              limit: latest.serverLimit,
+            }
+            const next = {
+              ...latest,
+              url: absolutePath,
+              format: 'auto',
+              serverLoad: true,
+              serverLimit: latest.serverLimit,
+              inline: undefined,
+              baseIRI: undefined,
+              fileName: basename(path),
+              metadata: undefined,
+              viewState: undefined,
+              viewStateSource: undefined,
+            }
+            await store.load(source)
+            const domain = await loadDomain()
+            const snap = store.getSnapshot()
+            onChange(persistSummary(next, source, snap, domain))
+            setSelected(null)
+            setSelection([])
+            return
+          }
           const { parseConfigDocument } = await loadChunk('config')
           const text = await readWorkspaceText(sessionId, path)
           let document
@@ -856,7 +1000,8 @@ window.__ModuleLoader__.load({
           setSelected(null)
           setSelection([])
         } catch (error) {
-          throw new Error(`${en.configImportFailed}: ${error instanceof Error ? error.message : String(error)}`)
+          const label = rawRdf ? en.loadFailed : en.configImportFailed
+          throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
       React.useEffect(() => {
@@ -1362,13 +1507,425 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
+    // Persistent terminal shell + file explorer
+    // ---------------------------------------------------------------------
+    const EXPLORER_CWD_KEY = 'dsh-kgv.explorerCwd'
+    const EXPLORER_MAX_ENTRIES = 2000
+
+    let shellSession = null
+    let shellHandle = null
+    let shellIterator = null
+    let shellInfoId = null
+    let shellSeq = 0
+    let shellQueue = Promise.resolve()
+
+    function readExplorerCwd() {
+      try {
+        const value = window.localStorage.getItem(EXPLORER_CWD_KEY)
+        return typeof value === 'string' && value.startsWith('/') ? value : null
+      } catch { return null }
+    }
+
+    function writeExplorerCwd(path) {
+      try { if (typeof path === 'string' && path !== '') window.localStorage.setItem(EXPLORER_CWD_KEY, path) } catch { /* noop */ }
+    }
+
+    function shellQuote(value) {
+      return "'" + String(value).replace(/'/g, "'\\''") + "'"
+    }
+
+    /** Remove terminal color/control sequences before showing shell output. */
+    function stripAnsi(value) {
+      return String(value ?? '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    }
+
+    function globEscape(value) {
+      return String(value ?? '').replace(/[\\*?[\]]/g, '\\$&')
+    }
+
+    function shellGenId() {
+      return 'kgv-shell-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+    }
+
+    function readShellOutput(iterator, marker, timeoutMs) {
+      return new Promise((resolve, reject) => {
+        let buffer = ''
+        let settled = false
+        let timer
+        const settle = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); fn(value) }
+        timer = setTimeout(() => { settle(reject, new Error('shell timed out')) }, timeoutMs)
+        ;(async () => {
+          try {
+            for (;;) {
+              const { value, done } = await iterator.next()
+              if (done) { settle(resolve, buffer); return }
+              if (settled) return
+              if (value != null && value.type === 'output' && typeof value.data === 'string') {
+                buffer += value.data
+                if (buffer.indexOf(marker) >= 0) { settle(resolve, buffer); return }
+              }
+            }
+          } catch (error) { settle(reject, error) }
+        })()
+      })
+    }
+
+    async function ensureShell(sessionId) {
+      if (shellIterator != null && shellSession === sessionId) return shellIterator
+      await closeShell()
+      const created = await remote.terminal.create(sessionId, { id: shellGenId(), cols: 120, rows: 30 }, undefined)
+      if (!created.ok) throw new Error((created.error && created.error.message) || 'could not start shell')
+      if (created.value.state !== 'running') throw new Error(created.value.error || 'shell failed to start')
+      shellSession = sessionId
+      shellInfoId = created.value.id
+      shellHandle = remote.terminal.attach(sessionId, created.value.id, undefined)
+      shellIterator = shellHandle[Symbol.asyncIterator]()
+      shellSeq = 0
+      return shellIterator
+    }
+
+    async function closeShell() {
+      if (shellHandle == null) return
+      try { await remote.terminal.close(shellSession, shellInfoId) } catch { /* noop */ }
+      if (typeof shellHandle.dispose === 'function') { try { shellHandle.dispose() } catch { /* noop */ } }
+      shellHandle = null; shellIterator = null; shellSession = null; shellInfoId = null
+    }
+
+    function runShell(sessionId, command) {
+      const run = shellQueue.then(async () => {
+        const iterator = await ensureShell(sessionId)
+        // Split the start/end markers across printfs so the shell's input echo
+        // never contains a whole marker contiguously.
+        const s = 'S' + Math.random().toString(36).slice(2)
+        const e = 'E' + Math.random().toString(36).slice(2)
+        const hs = Math.ceil(s.length / 2)
+        const he = Math.ceil(e.length / 2)
+        const full = 'printf "' + s.slice(0, hs) + '" ; printf "' + s.slice(hs) + '" ; '
+          + command + ' ; printf "' + e.slice(0, he) + '" ; printf "' + e.slice(he) + '"\n'
+        shellHandle.send({ type: 'write', sequence: ++shellSeq, data: full })
+        const output = await readShellOutput(iterator, e, 15000)
+        const si = output.indexOf(s)
+        const ei = output.indexOf(e, si >= 0 ? si : 0)
+        if (si < 0 || ei < 0) return ''
+        return stripAnsi(output.slice(si + s.length, ei))
+      })
+      shellQueue = run.catch(() => {})
+      return run
+    }
+
+    /**
+     * Modal file explorer over the Host filesystem. It uses the Session's
+     * terminal (the same mechanism as Plaza's Open picker) so any readable
+     * directory can be browsed, not just the workspace. Directories are
+     * navigable, the path can be typed, files can be searched recursively under
+     * the current directory, and a picked file is returned as an absolute path.
+     */
+    function RdfFileExplorer({ sessionId, initialPath, onPick, onClose }) {
+      const [cwd, setCwd] = React.useState(null)
+      const [pathDraft, setPathDraft] = React.useState('')
+      const [homePath, setHomePath] = React.useState(null)
+      const [listing, setListing] = React.useState({ status: 'loading', entries: [], truncated: false, error: null })
+      const [query, setQuery] = React.useState('')
+      const [searchResult, setSearchResult] = React.useState({ status: 'idle', matches: [], truncated: false, error: null })
+      const [showHidden, setShowHidden] = React.useState(false)
+      const [busy, setBusy] = React.useState(false)
+      const [pickError, setPickError] = React.useState(null)
+      const searchRef = React.useRef(null)
+      const sessionReady = sessionId !== null && sessionId !== undefined
+      const terminal = remote !== null && remote !== undefined ? remote.terminal : null
+      const canShell = sessionReady && terminal !== null && terminal !== undefined
+        && typeof terminal.create === 'function' && typeof terminal.attach === 'function'
+      const term = query.trim()
+
+      React.useEffect(() => {
+        if (searchRef.current !== null) {
+          try { searchRef.current.focus() } catch { /* noop */ }
+        }
+      }, [])
+
+      React.useEffect(() => {
+        if (cwd != null) setPathDraft(cwd)
+      }, [cwd])
+
+      // Resolve the home directory and choose the initial folder: the last
+      // visited folder when it still exists, otherwise home.
+      React.useEffect(() => {
+        if (!canShell) {
+          setListing({ status: 'error', entries: [], truncated: false, error: !sessionReady ? en.explorerNoSession : en.explorerUnavailable })
+          return undefined
+        }
+        let cancelled = false
+        ;(async () => {
+          try {
+            const home = (await runShell(sessionId, 'echo "$HOME"')).trim() || '/'
+            if (cancelled) return
+            setHomePath(home)
+            const saved = readExplorerCwd()
+            const start = typeof initialPath === 'string' && initialPath.startsWith('/')
+              ? initialPath
+              : (saved !== null ? saved : home)
+            setCwd(start)
+          } catch (error) {
+            if (!cancelled) setListing({ status: 'error', entries: [], error: error instanceof Error ? error.message : String(error) })
+          }
+        })()
+        return () => { cancelled = true }
+      }, [sessionId, sessionReady, canShell])
+
+      React.useEffect(() => {
+        if (cwd == null || !canShell) return undefined
+        let cancelled = false
+        setListing({ status: 'loading', entries: [], truncated: false, error: null })
+        runShell(sessionId, 'command ls -1p --color=never -- ' + shellQuote(cwd))
+          .then((out) => {
+            if (cancelled) return
+            const dirs = []
+            const files = []
+            for (const raw of out.split('\n')) {
+              const line = raw.trim()
+              if (line === '' || line === '.' || line === '..') continue
+              if (line.endsWith('/')) {
+                const name = line.slice(0, -1)
+                if (name !== '') dirs.push({ name, path: joinPath(cwd, name), type: 'directory' })
+              } else {
+                files.push({ name: line, path: joinPath(cwd, line), type: 'file' })
+              }
+            }
+            dirs.sort((a, b) => a.name.localeCompare(b.name))
+            files.sort((a, b) => a.name.localeCompare(b.name))
+            const entries = [...dirs, ...files]
+            const truncated = entries.length > EXPLORER_MAX_ENTRIES
+            setListing({ status: 'ready', entries: truncated ? entries.slice(0, EXPLORER_MAX_ENTRIES) : entries, truncated, error: null })
+            writeExplorerCwd(cwd)
+          })
+          .catch((error) => {
+            if (cancelled) return
+            // A remembered directory may have vanished or be unreadable:
+            // recover to home, then to the filesystem root.
+            if (homePath != null && cwd !== homePath) { setCwd(homePath); return }
+            if (cwd !== '/' && homePath != null) { setCwd('/'); return }
+            setListing({ status: 'error', entries: [], truncated: false, error: error instanceof Error ? error.message : String(error) })
+          })
+        return () => { cancelled = true }
+      }, [sessionId, cwd, homePath, canShell])
+
+      React.useEffect(() => {
+        if (term === '') {
+          setSearchResult({ status: 'idle', matches: [], truncated: false, error: null })
+          return undefined
+        }
+        if (cwd == null || !canShell) {
+          setSearchResult({ status: 'error', matches: [], truncated: false, error: !sessionReady ? en.explorerNoSession : en.explorerUnavailable })
+          return undefined
+        }
+        let cancelled = false
+        setSearchResult({ status: 'loading', matches: [], truncated: false, error: null })
+        const timer = setTimeout(() => {
+          const pattern = '*' + globEscape(term) + '*'
+          const pruneNames = showHidden
+            ? '-name .git -o -name node_modules -o -name .venv -o -name .cache -o -name __pycache__ -o -name models'
+            : "-name '.*' -o -name node_modules -o -name .venv -o -name .cache -o -name __pycache__ -o -name models"
+          const command = 'timeout 12s find ' + shellQuote(cwd)
+            + ' -maxdepth 8 \\( -type d \\( ' + pruneNames + ' \\) -prune \\)'
+            + ' -o -type f -iname ' + shellQuote(pattern) + ' -print 2>/dev/null'
+            + ' | sort'
+            + ' | head -n 200'
+          runShell(sessionId, command)
+            .then((out) => {
+              if (cancelled) return
+              const matches = out.split('\n')
+                .map((line) => line.trim())
+                .filter((path) => path !== '')
+                .map((path) => ({ path, name: basename(path) }))
+              setSearchResult({ status: 'ready', matches, truncated: matches.length >= 200, error: null })
+            })
+            .catch((error) => {
+              if (cancelled) return
+              setSearchResult({ status: 'error', matches: [], truncated: false, error: error instanceof Error ? error.message : String(error) })
+            })
+        }, 250)
+        return () => { cancelled = true; clearTimeout(timer) }
+      }, [sessionId, cwd, term, showHidden, sessionReady, canShell])
+
+      React.useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            onClose()
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [onClose])
+
+      const choose = async (entry) => {
+        if (entry.type !== 'file' || busy) return
+        setBusy(true)
+        setPickError(null)
+        try {
+          await onPick(entry)
+          onClose()
+        } catch (error) {
+          setPickError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const goTo = (value) => {
+        const raw = String(value ?? '').trim()
+        if (raw === '') return
+        let next = raw
+        if (next === '~') next = homePath ?? '~'
+        else if (next.startsWith('~/')) next = homePath != null ? homePath + next.slice(1) : next
+        else if (!next.startsWith('/')) next = joinPath(cwd ?? homePath ?? '/', next)
+        next = next.replace(/\/+$/, '') || '/'
+        setPickError(null)
+        setQuery('')
+        setCwd(next)
+      }
+
+      const goUp = () => { if (cwd != null) goTo(parentPath(cwd)) }
+      const goHome = () => { if (homePath != null) goTo(homePath) }
+
+      const submitPath = (event) => {
+        if (event.key !== 'Enter') return
+        event.preventDefault()
+        goTo(pathDraft)
+      }
+
+      const visibleEntries = listing.entries.filter((entry) => showHidden || !String(entry.name).startsWith('.'))
+
+      let body
+      if (term !== '') {
+        if (searchResult.status === 'loading' || searchResult.status === 'idle') {
+          body = h('div', { className: 'dsw-kgv-explorer-note' }, en.explorerLoading)
+        } else if (searchResult.status === 'error') {
+          body = h('div', { className: 'dsw-kgv-explorer-note dsw-kgv-explorer-note-error' }, `${en.explorerSearchError}: ${searchResult.error}`)
+        } else {
+          const matches = searchResult.matches
+          body = h('div', null,
+            h('div', { className: 'dsw-kgv-explorer-note' },
+              `${en.explorerSearchResults(matches.length)}${searchResult.truncated ? ` · ${en.explorerTruncated}` : ''}`),
+            matches.length === 0
+              ? h('div', { className: 'dsw-kgv-explorer-note' }, en.explorerSearchEmpty)
+              : matches.map((match) => h('button', {
+                  type: 'button', key: match.path, className: 'dsw-kgv-explorer-row',
+                  title: match.path, disabled: busy,
+                  onClick: () => { void choose({ path: match.path, name: match.name, type: 'file' }) },
+                },
+                  h('span', { className: 'dsw-kgv-explorer-row-kind' }, '·'),
+                  h('span', { className: 'dsw-kgv-explorer-row-name' }, match.name),
+                  h('span', { className: 'dsw-kgv-explorer-row-path' }, match.path))))
+        }
+      } else if (cwd == null || listing.status === 'loading') {
+        body = h('div', { className: 'dsw-kgv-explorer-note' }, en.explorerLoading)
+      } else if (listing.status === 'error') {
+        body = h('div', { className: 'dsw-kgv-explorer-note dsw-kgv-explorer-note-error' }, `${en.explorerError}: ${listing.error}`)
+      } else {
+        body = h('div', null,
+          listing.truncated ? h('div', { className: 'dsw-kgv-explorer-note' }, en.explorerListingTruncated) : null,
+          visibleEntries.length === 0 ? h('div', { className: 'dsw-kgv-explorer-note' }, en.explorerEmpty) : null,
+          visibleEntries.map((entry) => {
+            const isDir = entry.type === 'directory'
+            return h('button', {
+              type: 'button', key: `${entry.type}:${entry.path}`, className: 'dsw-kgv-explorer-row',
+              title: entry.path, disabled: busy,
+              onClick: () => {
+                if (isDir) { goTo(entry.path); return }
+                void choose({ path: entry.path, name: entry.name, type: 'file' })
+              },
+            },
+              h('span', { className: 'dsw-kgv-explorer-row-kind' }, isDir ? '▸' : '·'),
+              h('span', { className: 'dsw-kgv-explorer-row-name' }, entry.name))
+          }))
+      }
+
+      const dialog = h('div', {
+        className: 'dsw-kgv-modal-backdrop',
+        onPointerDown: (event) => { if (event.target === event.currentTarget) onClose() },
+      },
+        h('div', {
+          className: 'dsw-kgv-explorer', role: 'dialog', 'aria-modal': 'true', 'aria-label': en.explorerTitle,
+        },
+          h('div', { className: 'dsw-kgv-explorer-head' },
+            h('div', { className: 'dsw-kgv-explorer-title' }, en.explorerTitle),
+            h('button', {
+              type: 'button', className: 'dsw-kgv-explorer-close',
+              title: en.explorerClose, 'aria-label': en.explorerClose, onClick: onClose,
+            }, '×')),
+          h('div', { className: 'dsw-kgv-explorer-search' },
+            h('input', {
+              ref: searchRef, type: 'search', className: 'dsw-kgv-input',
+              value: query, placeholder: en.explorerSearchPlaceholder,
+              'aria-label': en.explorerSearchPlaceholder, spellCheck: false,
+              onChange: (event) => setQuery(event.target.value),
+            })),
+          h('div', { className: 'dsw-kgv-explorer-toolbar' },
+            h('button', {
+              type: 'button', className: 'dsw-kgv-explorer-navbtn',
+              title: en.explorerUp, 'aria-label': en.explorerUp,
+              disabled: cwd == null || cwd === '/', onClick: goUp,
+            }, '↑'),
+            h('button', {
+              type: 'button', className: 'dsw-kgv-explorer-navbtn',
+              title: en.explorerHome, 'aria-label': en.explorerHome,
+              disabled: homePath == null, onClick: goHome,
+            }, '⌂'),
+            h('input', {
+              type: 'text', className: 'dsw-kgv-input dsw-kgv-explorer-pathfield',
+              value: pathDraft, placeholder: en.explorerPathPlaceholder,
+              'aria-label': en.explorerPathPlaceholder, spellCheck: false,
+              onChange: (event) => setPathDraft(event.target.value),
+              onKeyDown: submitPath,
+            }),
+            h('button', {
+              type: 'button', className: 'dsw-kgv-explorer-navbtn',
+              title: en.explorerGo, 'aria-label': en.explorerGo,
+              onClick: () => goTo(pathDraft),
+            }, en.explorerGo),
+            h('label', { className: 'dsw-kgv-explorer-hidden', title: en.explorerShowHidden },
+              h('input', {
+                type: 'checkbox', checked: showHidden,
+                onChange: (event) => setShowHidden(event.target.checked),
+              }),
+              en.explorerShowHidden)),
+          busy ? h('div', { className: 'dsw-kgv-explorer-note' }, en.loadingAction) : null,
+          pickError !== null
+            ? h('div', { className: 'dsw-kgv-explorer-note dsw-kgv-explorer-note-error' }, pickError)
+            : null,
+          h('div', { className: 'dsw-kgv-explorer-list' }, body),
+          h('div', { className: 'dsw-kgv-explorer-footer' }, en.explorerFileHint)),
+      )
+      return typeof document !== 'undefined' && typeof ReactDOM.createPortal === 'function'
+        ? ReactDOM.createPortal(dialog, document.body)
+        : dialog
+    }
+
+    // ---------------------------------------------------------------------
     // Editor
     // ---------------------------------------------------------------------
-    function KnowledgeGraphEditor({ record, status, onChange, plaza, providerId }) {
+    function KnowledgeGraphEditor({ record, status, onChange, plaza, providerId, sessionId }) {
       const store = getStore(providerId)
       const snapshot = useStore(store)
 
       const data = record ?? {}
+      // The RDF data field mirrors the persisted source; a draft covers typing
+      // and a just-picked file until the load commits. When an in-memory example
+      // is loaded the field is left empty so Load reloads that example.
+      const persistedSource = (typeof data.url === 'string' && data.url.trim() !== '') ? data.url.trim()
+        : (typeof data.fileName === 'string' && data.fileName !== '') ? data.fileName
+        : ''
+      const inlinePresent = typeof data.inline === 'string' && data.inline.trim() !== ''
+      const [sourceDraft, setSourceDraft] = React.useState(null)
+      const source = sourceDraft !== null ? sourceDraft
+        : (persistedSource !== '' ? persistedSource : (inlinePresent ? '' : DEFAULT_RDF_URL))
+      const canBrowse = sessionId !== null && sessionId !== undefined
+      const explorerSource = source.trim()
+      const explorerInitialPath = explorerSource.startsWith('/')
+        ? (explorerSource.endsWith('/') ? explorerSource.replace(/\/+$/, '') || '/' : parentPath(explorerSource))
+        : ''
+      const [explorerOpen, setExplorerOpen] = React.useState(false)
       // The format selector derives from the persisted record so that
       // re-mounting the editor (e.g. switching tabs away and back) always
       // shows the committed format. A non-null draft covers the interval
@@ -1383,11 +1940,12 @@ window.__ModuleLoader__.load({
       const [paletteFold, setPaletteFold] = React.useState({ node: true, edge: true })
       const [sliceForm, setSliceForm] = React.useState({ strategy: 'semantic', params: { groupBy: 'class', classes: [], predicates: [], namespaces: [], namedGraphs: [] } })
 
-      // Keep the selector in sync when an imported configuration changes the
-      // persisted source/format.
+      // Keep the source and format fields in sync when an imported
+      // configuration changes the persisted source/format.
       React.useEffect(() => {
         setFormatDraft(null)
-      }, [data.url, data.format])
+        setSourceDraft(null)
+      }, [data.url, data.format, data.fileName])
 
       // Fetch the host's default thumbnail directory (~/.dsh/thumbnails) so the
       // field can show it as a placeholder before anything has been configured.
@@ -1403,8 +1961,8 @@ window.__ModuleLoader__.load({
       const patch = (partial) => onChange({ ...data, ...partial })
       const persistViewState = (next) => onChange({ ...data, viewState: next, viewStateSource: sourceKeyFor(data) })
 
-      const load = () => {
-        const value = (typeof data.url === 'string' ? data.url : '').trim()
+      const load = (overrideSource) => {
+        const value = (overrideSource !== undefined ? overrideSource : source).trim()
         const inline = (typeof data.inline === 'string' && data.inline.trim() !== '') ? data.inline : null
         setError(null)
         setBusy(true)
@@ -1414,7 +1972,17 @@ window.__ModuleLoader__.load({
             await store.load(source)
             const domain = await loadDomain()
             const snap = store.getSnapshot()
-            patch({ ...persistPatch, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+            const sameSource = sourceKey(source) === sourceKeyFor(data)
+            patch({
+              ...persistPatch,
+              ...(sameSource ? {} : { viewState: undefined, viewStateSource: undefined }),
+              loadedAt: Date.now(),
+              stats: snap.kg?.stats,
+              entities: snap.kg?.entities,
+              relations: snap.kg?.relations,
+              ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined,
+            })
+            setSourceDraft(null)
             setFormatDraft(null)
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err))
@@ -1423,16 +1991,30 @@ window.__ModuleLoader__.load({
           }
         }
 
-        if (inline !== null) {
-          // Reload the in-memory example ontology.
-          finish({ kind: 'text', text: inline, baseIRI: data.baseIRI, format }, { url: '', format, inline, baseIRI: data.baseIRI, fileName: undefined })
-        } else if (value !== '') {
+        if (/^https?:\/\//i.test(value)) {
           // http(s) URL (browser fetch, or server streaming when enabled).
           finish({ kind: 'url', url: value, format, serverLoad: data.serverLoad === true, limit: data.serverLimit }, { url: value, format, inline: undefined, baseIRI: undefined, fileName: undefined })
+        } else if (value !== '') {
+          // Local filesystem path: the browser cannot read it, so stream it
+          // through the Host parser (same path the server-load checkbox uses).
+          finish({ kind: 'url', url: value, format, serverLoad: true, limit: data.serverLimit }, { url: value, format, serverLoad: true, inline: undefined, baseIRI: undefined, fileName: basename(value) })
+        } else if (inline !== null) {
+          // Reload the in-memory example ontology.
+          finish({ kind: 'text', text: inline, baseIRI: data.baseIRI, format }, { url: '', format, inline, baseIRI: data.baseIRI, fileName: undefined })
         } else {
           // No source configured yet: fall back to the default demo URL.
           finish({ kind: 'url', url: DEFAULT_RDF_URL, format }, { url: DEFAULT_RDF_URL, format, inline: undefined, baseIRI: undefined, fileName: undefined })
         }
+      }
+
+      const pickExplorerFile = (entry) => {
+        const absolutePath = String(entry?.path ?? '').trim()
+        if (absolutePath === '') return
+        setSourceDraft(absolutePath)
+        setError(null)
+        // The explorer closes right away; the Host streaming load continues in
+        // the editor. The path may be anywhere on the Host filesystem.
+        load(absolutePath)
       }
 
       const loadExample = () => {
@@ -1445,7 +2027,8 @@ window.__ModuleLoader__.load({
             return store.load({ kind: 'text', text, baseIRI, format: 'text/n3' })
               .then(() => {
                 const snap = store.getSnapshot()
-                patch({ url: '', format: 'text/n3', inline: text, baseIRI, fileName: undefined, stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+                patch({ url: '', format: 'text/n3', inline: text, baseIRI, fileName: undefined, viewState: undefined, viewStateSource: undefined, loadedAt: Date.now(), stats: snap.kg?.stats, entities: snap.kg?.entities, relations: snap.kg?.relations, ontology: snap.ontology ? domain.semantic.ontologySummary(snap.ontology) : undefined })
+                setSourceDraft(null)
                 setFormatDraft(null)
               })
           })
@@ -1636,6 +2219,26 @@ window.__ModuleLoader__.load({
       return h('div', null,
         styles,
         h('div', { className: 'dsw-kgv-hint' }, en.configHint),
+        h('div', { className: 'dsw-kgv-field' },
+          h('label', { className: 'dsw-kgv-label' }, en.sourceLabel),
+          h('div', { className: 'dsw-kgv-source-row' },
+            h('input', {
+              type: 'text', className: 'dsw-kgv-input', value: source,
+              placeholder: en.sourcePlaceholder,
+              onChange: (event) => setSourceDraft(event.target.value),
+              // The default demo URL is long; selecting it on focus makes
+              // pasting a replacement path/URL immediate.
+              onFocus: (event) => { if (event.target.value === DEFAULT_RDF_URL) event.target.select() },
+            }),
+            h('button', {
+              type: 'button', className: 'dsw-kgv-browse',
+              title: canBrowse ? en.browse : en.explorerNoSession,
+              'aria-label': en.browse, disabled: busy || !canBrowse,
+              onClick: () => setExplorerOpen(true),
+            }, '📁'),
+          ),
+          h('div', { className: 'dsw-kgv-hint' }, en.sourceHint),
+        ),
         h('div', { className: 'dsw-kgv-section' },
           h('div', { className: 'dsw-kgv-palette-head' },
             h('span', { className: 'dsw-kgv-label' }, en.colorsLabel),
@@ -1705,7 +2308,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dsw-kgv-hint' }, `${en.serverLimitHint} ${en.serverLoadHint}`))
           : null,
         h('div', { className: 'dsw-kgv-inline-buttons' },
-          h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: load }, busy ? en.loadingAction : en.load),
+          h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: () => load() }, busy ? en.loadingAction : en.load),
           h('button', { type: 'button', className: 'dsw-kgv-button', disabled: busy, onClick: loadExample }, en.example),
         ),
         error !== null ? h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error' }, `${en.loadFailed}: ${error}`) : null,
@@ -1790,6 +2393,14 @@ window.__ModuleLoader__.load({
           h('textarea', { className: 'dsw-kgv-corpora-box', readOnly: true, value: corpora ?? '', placeholder: en.corporaPlaceholder }),
         ),
         h('button', { type: 'button', className: 'dsw-kgv-button', onClick: extract }, en.extract),
+        explorerOpen
+          ? h(RdfFileExplorer, {
+              sessionId,
+              initialPath: explorerInitialPath,
+              onPick: pickExplorerFile,
+              onClose: () => setExplorerOpen(false),
+            })
+          : null,
       )
     }
 
@@ -1860,11 +2471,44 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Keep a render error inside the KGV view instead of letting it blank the
+     * whole Plaza workspace. The full stack is logged and also shown so a
+     * failing graph/source can be reported without opening DevTools.
+     */
+    class KgvRenderBoundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null }
+      }
+      static getDerivedStateFromError(error) { return { error } }
+      componentDidCatch(error, info) {
+        console.error('dsh-kgv render failed:', error, info)
+      }
+      render() {
+        if (this.state.error === null) return this.props.children
+        const error = this.state.error
+        const message = error instanceof Error ? error.message : String(error)
+        const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : ''
+        return h('div', { className: 'dsw-kgv-hint dsw-kgv-hint-error', style: { whiteSpace: 'pre-wrap', overflow: 'auto', padding: '12px' } },
+          `${this.props.label} failed to render: ${message}`,
+          stack !== '' ? `\n${stack}` : null)
+      }
+    }
+
+    function KnowledgeGraphCanvasView(props) {
+      return h(KgvRenderBoundary, { label: 'Knowledge Graph canvas' }, h(KnowledgeGraphCanvas, props))
+    }
+
+    function KnowledgeGraphEditorView(props) {
+      return h(KgvRenderBoundary, { label: 'Knowledge Graph editor' }, h(KnowledgeGraphEditor, props))
+    }
+
     // ---------------------------------------------------------------------
     // Registration
     // ---------------------------------------------------------------------
     return {
-      inject: ['plazaClient', 'remote', 'remote.workspaceFiles'],
+      inject: ['plazaClient', 'remote', 'remote.workspaceFiles', 'remote.terminal'],
       apply(ctx) {
         remote = ctx.remote
         const plaza = ctx.plazaClient
@@ -1875,8 +2519,8 @@ window.__ModuleLoader__.load({
         const dispose = plaza.register({
           id: 'kgv',
           label: 'Knowledge Graph',
-          canvas: KnowledgeGraphCanvas,
-          editor: KnowledgeGraphEditor,
+          canvas: KnowledgeGraphCanvasView,
+          editor: KnowledgeGraphEditorView,
           openable: true,
           hideConfigSave: true,
         })

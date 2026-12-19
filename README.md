@@ -52,15 +52,23 @@ view.
   the first `N` triples in file order; offset-paging and a full disk-backed index
   are documented as future work in
   [`docs/requirements/REQ-7.md`](docs/requirements/REQ-7.md).
+- **RDF data field + filesystem file explorer** — the editor accepts an
+  `http(s)` URL or local filesystem path in its **RDF data** field and offers
+  **Browse files**, a modal explorer of the Host filesystem with an editable
+  path, home/up navigation, recursive search under the current folder, and an
+  optional hidden-entry toggle. Picking a file loads its absolute path through
+  the Host streaming parser; a manually typed local path streams too. The
+  explorer is not confined to the workspace.
 - **Configuration import via Plaza's Open button** — a JSON configuration
   supplies graph metadata and the RDF URL (plus optional format / server-load
   settings); the graph loads immediately. A configuration saved by Plaza's
-  **Save configuration** can be re-imported too. The old right-panel source URL
-  input is gone, and the Save configuration path row is hidden for the
+  **Save configuration** can be re-imported too, and **Open** also accepts raw
+  RDF files by extension. The Save configuration path row is hidden for the
   Knowledge Graph view.
-- An **editor** (Plaza's right sidebar) for the format and reload controls, an
-  example ontology, the imported metadata, the graph/ontology summary, filters,
-  and LLM-readable corpora extraction.
+- An **editor** (Plaza's right sidebar) for the RDF data source and filesystem
+  file explorer, format and reload controls, an example ontology, the imported
+  metadata, the graph/ontology summary, filters, and LLM-readable corpora
+  extraction.
 - Persistence of the source and summary across chat sessions via Plaza.
 
 ## Configuration JSON
@@ -85,6 +93,12 @@ the Host loader), and `serverLimit` (quad prefix bound). `rdfUrl`, `rdf_url`,
 live inside `metadata`, `source`, `rdf`, or `graph`. A Plaza-saved configuration
 (`{ schemaVersion, data: { url, metadata, ... } }`) is unwrapped and its
 provider record is restored.
+
+Raw RDF files can be loaded either through Plaza's **Open** button (by
+extension: `.ttl`, `.turtle`, `.n3`, `.nt`, `.trig`, `.rdf`, `.rdfxml`,
+`.owl`, `.xml`) or through the editor's **RDF data** field / filesystem file
+explorer. Those loads are streamed from the Host; JSON-configuration metadata
+and saved view state apply only to configuration imports.
 
 ## Portability design
 

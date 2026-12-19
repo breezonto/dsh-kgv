@@ -10,9 +10,10 @@ The browser half is ontology-driven and split into **package-local chunks**
 (`client.*.js`) loaded on demand; the canvas renders RDF with
 [sigma.js](https://www.sigmajs.org), and the editor loads RDF (Turtle / N3 /
 N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
-Its RDF source is imported through Plaza's top-bar **Open** button as a JSON
-configuration carrying metadata and the RDF URL; the editor no longer has a
-source URL input.
+Its RDF source can be entered in the editor's **RDF data** field (URL or local
+path) with a filesystem-wide file explorer, or imported through Plaza's top-bar
+**Open** button as a JSON configuration carrying metadata and the RDF URL;
+**Open** also accepts raw RDF files by extension.
 
 ## Critical DSH constraints (do not re-learn these the hard way)
 
@@ -26,7 +27,8 @@ source URL input.
    `window.__ModuleLoader__.load({ id, chunk: 'client.<name>.js', factory })`
    script and must sit next to `client.js`. Pure chunks never call `require` or
    dynamic `import()` — inject heavy loaders from `client.js`.
-3. **Static bundle client half** — only `require('react')`; everything else is
+3. **Static bundle client half** — only the shared `react` and `react-dom`
+   modules (the latter for the explorer's `<body>` portal); everything else is
    `React.createElement` + theme tokens (`var(--dsw-alias-*)`). sigma.js,
    graphology, forceatlas2, and N3.js are loaded via dynamic `import()` of
    pinned CDN URLs in `client.js`, never `require`.
@@ -43,12 +45,18 @@ source URL input.
    (Turtle + N3) or `'application/n-triples'`; `detectFormat` auto-selects.
 9. **RDF is a multigraph** — the adapter builds a `MultiDirectedGraph`;
    parallel predicates between the same nodes are legal.
-10. **Importing a configuration reads a workspace file.** Plaza's Open dialog
-    passes the chosen path to the canvas's `registerOpenFile` handler. The
-    manifest must inject `@deepseek-ai/dsh-api-workspace-files` and
-    `@deepseek-ai/dsh-api-remotes`, the client must inject `remote` and
-    `remote.workspaceFiles`, and reads go through
-    `remote.workspaceFiles.readBytes(sessionId, path, {}, signal)`.
+10. **Open uses workspaceFiles; the editor explorer uses the terminal.** Plaza's
+    Open dialog passes the chosen path to the canvas's `registerOpenFile`
+    handler. The manifest must inject `@deepseek-ai/dsh-api-workspace-files`,
+    `@deepseek-ai/dsh-api-remotes`, and `@deepseek-ai/dsh-api-terminal-controller`,
+    and the client must inject `remote`, `remote.workspaceFiles`, and
+    `remote.terminal`. Configuration JSON is read with
+    `remote.workspaceFiles.readBytes(sessionId, path, {}, signal)`; raw RDF from
+    Open is resolved with `remote.workspaceFiles.stat` and loaded through the
+    Host streaming parser. The editor's **RDF data** explorer runs `ls`/`find`
+    through `remote.terminal` so it can browse any readable directory, not only
+    the Session workspace; the picked absolute path loads through the Host
+    streaming parser.
 
 ## Where things live
 
@@ -56,7 +64,7 @@ source URL input.
 |---|---|
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `kgv_set_node_thumbnail` tool, the `/api/kgv-thumbnails` route, and the `/api/kgv-source` source-fetch + streaming-parse routes. |
 | `src/thumbnail-helpers.js` | Host-side thumbnail helpers (cache/upload/persist), unit-tested without DSH. |
-| `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `src/client.js` | Browser entry: per-tab store, React canvas/editor, RDF data field + filesystem file explorer, chunk loaders, registration. |
 | `src/client.config.js` | Chunk: normalizes an imported JSON configuration (metadata + RDF URL; direct or Plaza-saved envelope). |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
@@ -76,11 +84,16 @@ source URL input.
 
 - **Change the demo data:** edit `DEFAULT_RDF_URL` / `EXAMPLE_ONTOLOGY_TTL` in
   `src/client.rdf.js`.
-- **Import configuration:** the JSON may carry `metadata` plus `url` (or
+- **Import configuration:** Plaza's Open button accepts a JSON file (see
+  below) or a raw RDF file by extension. The JSON may carry `metadata` plus `url` (or
   `rdfUrl` / `rdf_url` / `rdf`), optional `format`, `serverLoad`, and
   `serverLimit`; a Plaza-saved configuration envelope (`data` with the
   provider record) is also accepted. The imported metadata is persisted as
   `record.metadata` and shown in the editor.
+- **Load raw RDF:** type/paste an `http(s)` URL or local path into the editor's
+  **RDF data** field, or press **Browse files** to use the filesystem explorer
+  (it can type any folder path and browse anywhere the Session terminal can).
+  Local paths stream through the Host parser automatically.
 - **Add a graph engine:** implement `render/fit/destroy` in `src/client.engine.js`,
   register it in `KG_ENGINE_REGISTRY`, and select it in the canvas.
 - **Add an RDF parser:** implement `parse(text, { format, baseIRI })`, register

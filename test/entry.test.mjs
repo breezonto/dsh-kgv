@@ -1,7 +1,7 @@
 /**
  * dsh-kgv — entry-module registration smoke test (client.js).
  *
- * Verifies the entry materializes cleanly (only `require('react')` at
+ * Verifies the entry materializes cleanly (only `react`/`react-dom` at
  * materialization time) and registers the `kgv` data view with `plazaClient`.
  * This exercises the registration wiring without a browser; rendering the
  * React components themselves is exercised by the browser.
@@ -18,6 +18,7 @@ test('entry materializes and registers the kgv data view', () => {
   assert.equal(registration.chunk, undefined) // the entry, not a chunk
 
   const reactStub = {
+    Component: class extends Object {},
     createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children } }),
     useState: (initial) => [initial, () => {}],
     useEffect: () => {},
@@ -25,8 +26,10 @@ test('entry materializes and registers the kgv data view', () => {
     useMemo: (fn) => fn(),
   }
 
+  const reactDomStub = { createPortal: (node) => node }
   const require = (specifier) => {
     if (specifier === 'react') return reactStub
+    if (specifier === 'react-dom') return reactDomStub
     throw new Error(`unexpected require("${specifier}") at materialization`)
   }
   require.async = async (specifier) => {
@@ -35,7 +38,7 @@ test('entry materializes and registers the kgv data view', () => {
   require.asset = (reference) => reference
 
   const exports = registration.factory(require)
-  assert.deepEqual(exports.inject, ['plazaClient', 'remote', 'remote.workspaceFiles'])
+  assert.deepEqual(exports.inject, ['plazaClient', 'remote', 'remote.workspaceFiles', 'remote.terminal'])
   assert.equal(typeof exports.apply, 'function')
 
   let registered = null

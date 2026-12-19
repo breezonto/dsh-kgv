@@ -31,6 +31,7 @@ test('buildKnowledgeGraph mirrors the client model (university fixture)', () => 
 
 test('detectRdfFormat maps extensions and explicit formats', () => {
   assert.equal(detectRdfFormat('ncit.owl', 'auto'), 'application/rdf+xml')
+  assert.equal(detectRdfFormat('ontology.rdfxml', 'auto'), 'application/rdf+xml')
   assert.equal(detectRdfFormat('graph.ttl', 'auto'), 'text/turtle')
   assert.equal(detectRdfFormat('graph.nt', 'auto'), 'application/n-triples')
   assert.equal(detectRdfFormat('x', 'application/rdf+xml'), 'application/rdf+xml')

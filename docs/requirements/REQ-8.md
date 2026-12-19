@@ -1,5 +1,9 @@
 # REQ-8 — Import KG configuration with Plaza's Open button
 
+> **Revision note:** [REQ-9](REQ-9.md) restores the editor **RDF data** field
+> and adds a filesystem file explorer. JSON configuration import through
+> Plaza's **Open** button remains, and **Open** now also accepts raw RDF files.
+
 ## Summary
 
 Add configuration import to Plaza's top-bar **Open** button. The chosen JSON

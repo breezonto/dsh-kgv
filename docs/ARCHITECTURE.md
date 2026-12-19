@@ -178,12 +178,21 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 - A **per-tab store** (`getStore(providerId)`) holding `{ status, kg, ontology,
   viewState }`, plus a shared domain cache that dedupes fetch/parse across tabs.
 - React `KnowledgeGraphCanvas` (breadcrumb, legend, inspector) and
-  `KnowledgeGraphEditor` (format/reload, example, imported metadata, summary,
-  filters, corpora).
-- The canvas registers Plaza's `registerOpenFile` handler. The handler reads
-  the chosen JSON through `remote.workspaceFiles.readBytes`, calls
-  `parseConfigDocument`, persists metadata and source settings, and loads the
-  RDF URL immediately. The provider is registered with `openable: true`.
+  `KnowledgeGraphEditor` (RDF data field + filesystem file explorer,
+  format/reload, example, imported metadata, summary, filters, corpora).
+- The editor's **RDF data** field accepts an `http(s)` URL or local path.
+  **Browse files** opens the filesystem explorer: `RdfFileExplorer` runs
+  `ls`/`find` through the Session terminal (`remote.terminal`) — the same
+  mechanism as Plaza's Open picker — so it can navigate any readable directory,
+  jump to a typed path, search recursively under the current folder, and pick a
+  file as an absolute path. That path loads through the Host streaming parser.
+  Manually typed local paths stream through the Host automatically; the old
+  workspace-scoped `workspaceFiles.list` limit is gone.
+- The canvas registers Plaza's `registerOpenFile` handler. A JSON file is read
+  through `remote.workspaceFiles.readBytes`, normalized with
+  `parseConfigDocument`, and its metadata/source settings are persisted before
+  loading the RDF URL. A raw RDF file (recognized by extension) is stat-resolved
+  and streamed from the Host. The provider is registered with `openable: true`.
 - `apply(ctx)` registers the view into `plazaClient`.
 
 ### `src/rdf-loader.js` + `src/source-cache.js` — Host streaming load
@@ -210,6 +219,11 @@ first open (record = null)              user clicks Open / Load / example
                                               Plaza persists record
                                                      │
                                               canvas re-renders on record change
+
+editor RDF data field / filesystem explorer
+  └─ path or URL → store.load(source)
+        ├─ http(s): browser fetch (or Host streaming when serverLoad is on)
+        └─ local path: Host streaming parser
 ```
 
 ## Extension points
@@ -229,9 +243,10 @@ first open (record = null)              user clicks Open / Load / example
 ## Constraints
 
 - **Static bundle client half** — chunks are hand-written scripts that register
-  via `window.__ModuleLoader__.load({ id, chunk, factory })`; only
-  `require('react')` is baseline. Libraries load via dynamic `import()` of
-  pinned CDN URLs (in `client.js` only).
+  via `window.__ModuleLoader__.load({ id, chunk, factory })`; only the shared
+  `react` and `react-dom` modules are baseline (`react-dom` for portals).
+  Libraries load via dynamic `import()` of pinned CDN URLs (in `client.js`
+  only).
 - **Chunk serving** — a chunk file must sit next to `client.js` and be named
   `client.<name>.js`; the module system serves it on demand from disk.
 - **sigma.js needs concrete colors** — `readToken()` resolves `--dsw-alias-*`

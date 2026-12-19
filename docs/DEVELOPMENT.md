@@ -15,7 +15,7 @@
 |---|---|
 | `index.js` | Host half: registers the `kgv` provider + `kgvTransform` (corpora), the `/api/kgv-thumbnails` route (upload/cache/serve + default-dir), and the `kgv_set_node_thumbnail` tool. |
 | `src/thumbnail-helpers.js` | Host-side thumbnail helpers (default `~/.dsh/thumbnails`, cache/upload/persist) + the `kgv_set_node_thumbnail` tool logic. |
-| `src/client.js` | Browser entry: per-tab store, React canvas/editor, chunk loaders, registration. |
+| `src/client.js` | Browser entry: per-tab store, React canvas/editor, RDF data field + filesystem file explorer, chunk loaders, registration. |
 | `src/client.config.js` | Chunk: imported JSON configuration normalization (metadata + RDF URL). |
 | `src/client.rdf.js` | Chunk: RDF parsing + raw `KnowledgeGraph` build (layer 1). |
 | `src/client.ontology.js` | Chunk: ontology extraction / classification / hierarchy (layer 2). |
@@ -100,7 +100,11 @@ are also devDependencies so the tests can inject the same modules.
    restores the defaults.
 8. Import a configuration JSON with Plaza's top-bar **Open** button (metadata +
    RDF URL); switch **Format** to `N-Triples` and press **Load** to re-load the
-   imported URL with that format.
+   imported URL with that format. Then test raw RDF: type an `http(s)` URL or
+   local path in the editor's **RDF data** field and press **Load** (local paths
+   stream on the Host), press **Browse files** and pick an RDF file from the
+   filesystem explorer (including outside the workspace), and choose a raw RDF
+   file through Plaza's **Open** button.
 9. **Extract corpora** shows the LLM-readable summary (now includes the
    ontology).
 10. Select a node → its top-left card shows a **Thumbnail** row: **Upload image**
@@ -150,8 +154,9 @@ are also devDependencies so the tests can inject the same modules.
 - Each chunk is a single `window.__ModuleLoader__.load({ id, chunk, factory })`
   script. Pure chunks never call `require` or dynamic `import()` — inject
   loaders from `src/client.js` (browser) or the test harness (Node).
-- Only `require('react')` is baseline; libraries load via dynamic `import()` of
-  pinned CDN URLs (in `src/client.js` only).
+- Only the shared `react` and `react-dom` modules are baseline (`react-dom`
+  for portals); libraries load via dynamic `import()` of pinned CDN URLs (in
+  `src/client.js` only).
 - Register resources inside `apply` via `ctx.effect(...)` and return disposers.
 - Build markup with `React.createElement` (no JSX) and theme tokens
   (`var(--dsw-alias-*)`). Dispose the engine in effect cleanup.
