@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-kgv",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "private": true,
   "type": "module",
   "description": "Ontology-driven knowledge-graph visualization, management, and large-scale multi-resolution slicing for dsh-plaza. Loads RDF (Turtle, N3, N-Triples, RDF/XML) from the web, local files, or in-memory, extracts an ontology, renders semantic levels of detail with sigma.js, and slices the graph by semantics, structure, signatures, SPARQL, SHACL, and OWL axioms behind composable pure strategy modules.",

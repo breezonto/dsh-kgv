@@ -32,6 +32,9 @@ path) with a filesystem-wide file explorer, or imported through Plaza's top-bar
    `React.createElement` + theme tokens (`var(--dsw-alias-*)`). sigma.js,
    graphology, forceatlas2, and N3.js are loaded via dynamic `import()` of
    pinned CDN URLs in `client.js`, never `require`.
+   Numeric px `font-size`/`line-height` use
+   `calc(<px> * var(--dsw-plaza-font-scale, 1))` so Plaza's Appearance → Font
+   size setting scales KGV.
 4. **sigma@3.0.0 bundles only the `circle` node program and the `arrow`/`line`
    edge programs.** Do not set `diamond`/`square`/`dashed`/`dotted`/etc. —
    those programs are absent and will break rendering.
