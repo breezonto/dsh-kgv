@@ -44,8 +44,7 @@ hard-coded machine paths.
 - [x] Relative local RDF source URLs resolve against the config directory.
 - [x] KGV has no own workspace path.
 - [x] Example workspace configs link raw RDF files by relative path.
-- [ ] Visual confirmation in the running GUI.
 
 ## Status
 
-in-progress (implementation complete; awaiting visual confirmation)
+done

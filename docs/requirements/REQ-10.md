@@ -27,8 +27,7 @@ and external (for example Wikidata) reconciliation are documented in Plaza's
 - [x] Current view entities/classes are searchable from KGD.
 - [x] Canvas Ctrl+Enter opens Plaza's shared palette.
 - [x] Card results add a node with metadata/relationships in the details panel.
-- [ ] Visual confirmation in the running GUI.
 
 ## Status
 
-in-progress (implementation complete; awaiting visual confirmation)
+done

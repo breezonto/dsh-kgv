@@ -102,7 +102,7 @@ semantic Card view.
 | `locale/*.json` | Display metadata (`meta.title` / `meta.description`). |
 | `icon.svg` | Panel icon. |
 | `test/` | Node test harness + unit/functional tests (test-only devDeps). |
-| `docs/` | `ARCHITECTURE.md`, `DEVELOPMENT.md`, `requirements/REQ-*.md`. |
+| `docs/` | `ARCHITECTURE.md`, `DEVELOPMENT.md`, current requirements (`requirements/REQ-*.md`), and retired entries (`requirements/ARCHIVE.md`). |
 
 ## Extension cheatsheet
 

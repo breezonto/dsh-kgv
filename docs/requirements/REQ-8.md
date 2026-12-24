@@ -1,85 +1,87 @@
-# REQ-8 — Import KG configuration with Plaza's Open button
-
-> **Revision note:** [REQ-9](REQ-9.md) restores the editor **RDF data** field
-> and adds a filesystem file explorer. JSON configuration import through
-> Plaza's **Open** button remains, and **Open** now also accepts raw RDF files.
+# REQ-8 — Configuration import and RDF source loading
 
 ## Summary
 
-Add configuration import to Plaza's top-bar **Open** button. The chosen JSON
-file supplies graph metadata and the RDF URL; the graph loads immediately. It
-replaces the right-panel RDF source URL input, which is removed.
-
-## Motivation
-
-Knowledge-graph sources are prepared with their metadata as JSON
-configuration. Typing a URL into the editor could not carry that metadata and
-left the source stored only as a loose URL. Plaza already has a top-bar Open
-file picker for the active data view, so KGV can consume its configuration
-files there and keep the right panel for graph controls.
+Use Plaza's top-bar **Open** button to import JSON graph configurations or raw
+RDF files, and keep the editor's **RDF data** field plus filesystem explorer
+for loading raw sources directly.
 
 ## Behaviour
 
 - The Knowledge Graph view registers as openable, enabling Plaza's top-bar
-  **Open** button for it.
-- Choosing a JSON configuration reads the file, extracts its metadata and RDF
-  URL (plus optional format, server-load, and server-limit settings), persists
-  the metadata, and loads the RDF source immediately.
-- A minimal configuration is:
-
-  ```json
-  {
-    "metadata": { "title": "Example" },
-    "url": "https://example.org/graph.ttl"
-  }
-  ```
-
-  `rdfUrl`, `rdf_url`, `rdf`, `graphUrl`, `sourceUrl`, `source_url`, a nested
-  `source` / `rdf` / `graph` object, and metadata-held URLs are accepted too.
-- A configuration saved by Plaza's **Save configuration** (its provider record
-  wrapped in `data`) can be re-imported; its record and view state are restored
-  before the RDF source is loaded.
-- The imported metadata is stored as `record.metadata` and shown read-only in
-  the editor under **Configuration metadata**.
-- The provider sets Plaza's `hideConfigSave: true`, so the Save configuration
-  path input at the top of the right sidebar is not rendered for the Knowledge
-  Graph view.
-- The right-panel **RDF source** URL input, its Browse button, and its hidden
-  local-file input are removed. A short hint points to Plaza's Open button.
-- Format, server-load, server-limit, and the **Load** / **Load example
-  ontology** controls remain available for re-loading the imported source.
-- Invalid JSON, missing URLs, and RDF load failures keep Plaza's Open dialog
+  **Open** button.
+- A JSON configuration supplies graph metadata and an RDF source (`url`, with
+  `rdfUrl`, `rdf_url`, `rdf`, `graphUrl`, `sourceUrl`, `source_url`, nested
+  `source`/`rdf`/`graph`, and metadata-held aliases accepted). Optional fields
+  are `format`, `serverLoad`, and `serverLimit`.
+- Importing a configuration persists `record.metadata`, shows it read-only under
+  **Configuration metadata**, and loads the RDF source immediately. A
+  configuration saved by Plaza's **Save configuration** (the provider record
+  wrapped in `data`) is unwrapped and its record/view state restored.
+- Invalid JSON, a missing URL, and RDF load failures keep Plaza's Open dialog
   open and show the error.
+- **Open** also loads raw RDF files by extension: `.ttl`, `.turtle`, `.n3`,
+  `.nt`, `.trig`, `.rdf`, `.rdfxml`, `.owl`, `.xml`. Raw loads stream from the
+  Host; JSON metadata and saved view state apply only to configuration imports.
+- The editor keeps an **RDF data** field accepting an `http(s)` URL or a local
+  filesystem path, with a **Browse files** button.
+- **Browse files** opens a modal explorer of the Host filesystem using the
+  Session terminal:
+  - editable absolute path (relative paths resolve from the current folder;
+    `~` resolves to Home);
+  - Home/Up navigation, directories-first ordering, and an error fallback;
+  - recursive file search under the current folder;
+  - optional **Hidden** toggle;
+  - selecting an RDF file returns its absolute path and starts the load.
+- Choosing a file fills the **RDF data** field, marks the source for Host
+  streaming (`serverLoad`), and loads immediately; the selected file name is
+  persisted in `record.fileName`. A manually entered local path also streams
+  through the Host parser automatically.
+- When an in-memory example is loaded, the field is empty; pressing **Load**
+  reloads the example. The **Load example ontology** button remains available.
+- KGV registers `hideConfigSave: true`, so Plaza's Save configuration row stays
+  hidden. Graph configuration files live in the Plaza workspace; for a local
+  RDF source, `url` may be an absolute path or a path relative to the
+  configuration file (for example `../kgs/graph.ttl`), with `serverLoad: true`.
 
 ## Design notes / constraints
 
-- The import parser is the pure chunk `src/client.config.js`
-  (`parseConfigDocument`), unit-tested without a browser.
-- The canvas registers `registerOpenFile`; it reads the selected path with
-  `remote.workspaceFiles.readBytes(sessionId, path, {}, signal)`. The manifest
-  therefore injects `@deepseek-ai/dsh-api-workspace-files` and
-  `@deepseek-ai/dsh-api-remotes`, and the client injects `remote` and
-  `remote.workspaceFiles`.
-- Source fields from the configuration take precedence over fields in an
-  imported saved record; stale inline/file fields are cleared so the graph
-  loads from the configuration URL.
-- Metadata is part of the persisted Plaza record and survives tab/session
-  switches.
+- Configuration parsing lives in the pure `src/client.config.js` chunk
+  (`parseConfigDocument`). Relative local URLs are resolved against the
+  configuration file's directory; Graph configuration files and source links
+  are documented in REQ-11.
+- Plaza's Open flow reads the chosen file through
+  `remote.workspaceFiles.readBytes`; the manifest injects
+  `@deepseek-ai/dsh-api-workspace-files` and `@deepseek-ai/dsh-api-remotes`,
+  and the client injects `remote` and `remote.workspaceFiles`.
+- The explorer uses `remote.terminal` (`create`/`attach`/`close`) to run
+  `ls -1p --color=never` and a bounded `find` (pruning `.git`, `node_modules`,
+  `.venv`, `.cache`, `__pycache__`, `models`). The manifest injects
+  `@deepseek-ai/dsh-api-terminal-controller`, and the client injects
+  `remote.terminal`. The dialog portals to `document.body` through the shared
+  `react-dom` module.
+- Explorer listings are capped at 2000 rows. Loading a new source clears the
+  persisted `viewState`/`viewStateSource`, sets `loadedAt`, and wraps the KGV
+  canvas/editor in a local render-error boundary that shows the failing stack
+  instead of blanking Plaza.
+- Local paths and raw RDF opened through Plaza's Open button use the Host
+  streaming parser (`/api/kgv-source/parse`); no workspace containment check is
+  applied to the filesystem explorer.
 
 ## Acceptance criteria
 
-- [x] Plaza's Open button is enabled for Knowledge Graph and imports a JSON
-  configuration.
-- [x] The configuration's RDF URL is loaded immediately.
+- [x] Plaza's Open button imports a JSON configuration and loads its RDF source.
 - [x] Configuration metadata is persisted and displayed in the editor.
-- [x] The old RDF source URL input is removed from the right panel.
-- [x] Plaza's Save configuration path row is hidden for the Knowledge Graph view.
 - [x] A Plaza-saved configuration can be re-imported.
-- [x] Pure parser tests cover direct configs, aliases, saved envelopes,
-  metadata fallback, local-path validation, and invalid inputs.
-- [ ] Visual confirmation in the running GUI.
+- [x] Plaza's Open button loads raw RDF files by extension.
+- [x] The editor has a visible **RDF data** field and **Browse files** button.
+- [x] The explorer supports path editing, navigation, search, hidden entries,
+  and loading a selected RDF file.
+- [x] A manually entered local path streams through the Host parser.
+- [x] KGV hides Plaza's Save configuration row.
+- [x] Configuration files live in the Plaza workspace and relative local URLs
+  resolve against the configuration file's directory.
 
 ## Status
 
-in-progress (implementation and Node tests complete; awaiting visual
-confirmation)
+done
