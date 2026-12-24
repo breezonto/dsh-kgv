@@ -74,7 +74,8 @@ semantic Card view.
 12. **Configuration source links.** `parseConfigDocument(document, { baseDir })`
     resolves a relative local RDF `url` against the configuration file's
     directory. KGV's `openFile` passes `parentPath(path)` as `baseDir`, so a
-    workspace config can reference `kgs/graph.ttl` with `serverLoad: true`.
+    workspace config can reference `../kgs/graph.ttl` with `serverLoad: true`;
+    raw RDF source data may live beside the workspace in the assets directory.
     Card results are merged into the rendered graph view as overlay nodes
     (`cardOverlayRef`) with their Card metadata and relationships shown in the
     selected-node details. Entity/class results add/select a node overlay.
@@ -139,8 +140,9 @@ semantic Card view.
 cd test && npm install && node --test
 ```
 
-The NCIt streaming tests use `PLAZA_WORKSPACE` when set and otherwise the
-shared `assets/plaza-example-workspace` directory.
+The NCIt streaming tests use `PLAZA_WORKSPACE` (default: the shared
+`assets/plaza-example-workspace` directory) for the workspace and
+`PLAZA_ASSETS` (default: its parent) for raw source data.
 
 `test/harness/load-chunk.mjs` materializes a chunk's factory in Node; the pure
 layers are unit-tested without a browser, and `test/integration.test.mjs` runs

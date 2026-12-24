@@ -67,8 +67,9 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   the provider record has no explicit `metadata`.
 - A relative local RDF `url` is resolved against `baseDir` (the configuration
   file's directory) before the local-path/serverLoad validation. Graph
-  configuration files and their raw sources live in the Plaza workspace by
-  default; KGV does not own a workspace path.
+  configuration files live in the Plaza workspace by default; raw RDF sources
+  may live beside it in the assets directory and are linked relative to the
+  config file. KGV does not own a workspace path.
 
 ### `client.rdf.js` — RDF data access and processing
 

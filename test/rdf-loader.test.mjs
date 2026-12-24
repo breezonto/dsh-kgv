@@ -21,6 +21,7 @@ const rdfxml = await import('rdfxml-streaming-parser')
 const loaders = { loadN3: () => Promise.resolve(n3), loadRdfXml: () => Promise.resolve(rdfxml) }
 const exampleWorkspace = process.env.PLAZA_WORKSPACE
   ?? '/home/breezonto/workspace/dsh-workspace/assets/plaza-example-workspace'
+const rawAssets = process.env.PLAZA_ASSETS ?? join(exampleWorkspace, '..')
 
 test('buildKnowledgeGraph mirrors the client model (university fixture)', () => {
   const kg = buildKnowledgeGraph(universityQuads())
@@ -61,7 +62,7 @@ test('streamRdf streams a Turtle file without a byte-size cap', async () => {
 })
 
 test('streamRdf parses a bounded prefix of ncit.owl and reports truncation', async () => {
-  const path = join(exampleWorkspace, 'kgs', 'ncit.owl')
+  const path = join(rawAssets, 'kgs', 'ncit.owl')
   let progressCalls = 0
   const res = await streamRdf({
     path, limit: 5000, ...loaders,
@@ -78,7 +79,7 @@ test('streamRdf parses a bounded prefix of ncit.owl and reports truncation', asy
 })
 
 test('streamRdf caches the bounded index to disk and returns cached:true', async () => {
-  const path = join(exampleWorkspace, 'kgs', 'ncit.owl')
+  const path = join(rawAssets, 'kgs', 'ncit.owl')
   const cacheDir = await mkdtemp(join(tmpdir(), 'kgv-index-'))
   try {
     const first = await streamRdf({ path, limit: 2000, cacheDir, ...loaders })

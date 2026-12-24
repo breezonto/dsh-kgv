@@ -25,9 +25,11 @@ hard-coded machine paths.
   when reading a config through Plaza Open.
 - A relative local source still requires `serverLoad: true`; HTTP(S) URLs are
   unchanged. Example: a config at the workspace root may use
-  `"url": "kgs/graph.ttl"`.
+  `"url": "../kgs/graph.ttl"` when raw RDF lives in the surrounding assets
+  directory.
 - The example workspace contains `ncit.json` and `aparcamientos.json`
-  referencing `kgs/ncit.owl` and `kgs/aparcamientos-with-links.ttl`.
+  referencing `../kgs/ncit.owl` and `../kgs/aparcamientos-with-links.ttl`;
+  those raw files stay outside the workspace under `assets/kgs/`.
 
 ## Design notes / constraints
 

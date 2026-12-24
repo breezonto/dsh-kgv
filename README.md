@@ -104,11 +104,12 @@ provider record is restored.
 Graph configuration files live in the **Plaza workspace** configured in Plaza
 settings; Plaza's Open dialog starts there. For a local RDF source, `url` can be
 an absolute path or a path relative to the configuration file (for example
-`kgs/graph.ttl`), with `serverLoad: true`:
+`../kgs/graph.ttl`), with `serverLoad: true`. Raw RDF source data can stay
+outside the workspace in the surrounding assets directory:
 
 ```json
 {
-  "url": "kgs/graph.ttl",
+  "url": "../kgs/graph.ttl",
   "serverLoad": true
 }
 ```
@@ -188,9 +189,10 @@ Unit + functional tests run in Node (no browser, no DSH):
 cd test && npm install && node --test
 ```
 
-The large-source tests read `kgs/ncit.owl` from the example Plaza workspace
-(`PLAZA_WORKSPACE`, defaulting to
-`/home/breezonto/workspace/dsh-workspace/assets/plaza-example-workspace`).
+The large-source tests read the raw `kgs/ncit.owl` beside the example Plaza
+workspace (`PLAZA_WORKSPACE`, defaulting to
+`/home/breezonto/workspace/dsh-workspace/assets/plaza-example-workspace`, and
+`PLAZA_ASSETS` defaulting to its parent directory).
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the debug loop and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
