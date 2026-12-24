@@ -193,6 +193,13 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   `parseConfigDocument`, and its metadata/source settings are persisted before
   loading the RDF URL. A raw RDF file (recognized by extension) is stat-resolved
   and streamed from the Host. The provider is registered with `openable: true`.
+- The canvas registers the current view's entities/classes with
+  `plaza.shared.register('kgv:<tabId>', ...)` and opens Plaza's shared search
+  via `plaza.search.open` on **Ctrl+Enter**. Selected Cards are merged into the
+  rendered view as overlay nodes (`cardOverlayRef`) without mutating the loaded
+  RDF graph; the inspector shows the Card metadata and relationships. This is
+  the first step toward the future semantic Card view (Plaza
+  `docs/CARD_MODEL.md`).
 - `apply(ctx)` registers the view into `plazaClient`.
 
 ### `src/rdf-loader.js` + `src/source-cache.js` — Host streaming load

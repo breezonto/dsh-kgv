@@ -19,6 +19,12 @@ view.
 ## What it adds
 
 - A **Knowledge Graph** data view in Plaza's tab bar.
+- **Shared context** — the current view's entities/classes are registered with
+  `plaza.shared`, so they are searchable from other Plaza views (for example
+  the Ontology Documents search).
+- **Shared Card search** — **Ctrl+Enter** opens Plaza's shared entity/Card
+  palette. Selecting a Card adds an overlay node whose details show the Card
+  metadata and relationships; entity/class results select or overlay a node.
 - **Ontology extraction** — detects classes (`rdf:type`, `rdfs:Class`,
   `owl:Class`, `rdfs:subClassOf`, `rdfs:domain`/`range`), the class hierarchy,
   and object/data properties, then classifies instances.
@@ -133,6 +139,17 @@ On first open (no persisted record) the view loads Tim Berners-Lee's FOAF card
 (CORS-enabled); the editor's **Load example ontology** button loads a small
 university TBox+ABox that exercises `subClassOf`, `domain`/`range`, and
 multi-class instances.
+
+## Future direction
+
+KGV is intended to become the **semantic view** of Plaza Cards and external
+linked data (for example Wikidata). The current Card overlay is the first
+step: a searched Card becomes a node whose inspector shows its metadata and
+relationships. Future work can persist these overlays, expand Card
+relationships by ontology class, and reconcile `metadata.externalIds` /
+`sameAs` links through a Plaza-provided reconciler. See Plaza's
+[`docs/CARD_MODEL.md`](../dsh-plaza/docs/CARD_MODEL.md) for the full design;
+external reconciliation is deliberately not implemented yet.
 
 ## Requirements
 

@@ -14,6 +14,11 @@ Its RDF source can be entered in the editor's **RDF data** field (URL or local
 path) with a filesystem-wide file explorer, or imported through Plaza's top-bar
 **Open** button as a JSON configuration carrying metadata and the RDF URL;
 **Open** also accepts raw RDF files by extension.
+KGV participates in Plaza's shared context: the current view's entities/classes
+are registered for other views, and `Ctrl+Enter` opens Plaza's shared
+entity/Card search. A selected Card becomes an overlay node whose details show
+its Card metadata and relationships; this is the first step toward the future
+semantic Card view.
 
 ## Critical DSH constraints (do not re-learn these the hard way)
 
@@ -60,6 +65,14 @@ path) with a filesystem-wide file explorer, or imported through Plaza's top-bar
     through `remote.terminal` so it can browse any readable directory, not only
     the Session workspace; the picked absolute path loads through the Host
     streaming parser.
+11. **Shared context and Card overlay.** KGV registers the current visible
+    entities/classes with `plaza.shared.register('kgv:<tabId>', ...)` and opens
+    the Plaza palette with `plaza.search.open({ onSelect })` on Ctrl+Enter.
+    Card results are merged into the rendered graph view as overlay nodes
+    (`cardOverlayRef`) with their Card metadata and relationships shown in the
+    selected-node details. Entity/class results add/select a node overlay.
+    The overlay is session state for now; persisting it belongs to the future
+    semantic-view design (see dsh-plaza `docs/CARD_MODEL.md`).
 
 ## Where things live
 

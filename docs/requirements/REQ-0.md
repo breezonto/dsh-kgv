@@ -17,6 +17,7 @@
 | 7 | Implement Plaza's abstract `transform → corpora` contract (`kgvTransform`). | ✅ |
 | 8 | Persist the source and summary across chat sessions via Plaza. | ✅ |
 | 9 | Docs in `docs/` plus this `requirements/` folder. | ✅ |
+| 10 | Register current view entities/classes in Plaza's shared context and open Plaza's shared Card/entity search on Ctrl+Enter. | ✅ (REQ-10) |
 
 ## Non-functional requirements
 

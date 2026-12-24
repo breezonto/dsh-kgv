@@ -512,6 +512,9 @@ window.__ModuleLoader__.load({
       thumbnailOffsetX: 'Offset X',
       thumbnailOffsetY: 'Offset Y',
       propsLabel: 'Properties',
+      cardLabel: 'Card',
+      cardIdLabel: 'Card ID',
+      cardNoRelationships: 'No relationships.',
       typeLabel: 'Type',
       namespacePrefix: 'prefix',
       sameAsLabel: 'owl:sameAs',
@@ -868,7 +871,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     // Canvas
     // ---------------------------------------------------------------------
-    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, sessionId, registerCapture, registerSerialize, registerOpenFile }) {
+    function KnowledgeGraphCanvas({ record, status, onChange, plaza, providerId, tabId, sessionId, registerCapture, registerSerialize, registerOpenFile }) {
       const store = getStore(providerId)
       const snapshot = useStore(store)
 
@@ -883,6 +886,9 @@ window.__ModuleLoader__.load({
       const [selection, setSelection] = React.useState([])
       const [thumbUrl, setThumbUrl] = React.useState('')
       const [thumbError, setThumbError] = React.useState(null)
+      const [sharedEntities, setSharedEntities] = React.useState([])
+      const cardOverlayRef = React.useRef({ nodes: [], edges: [] })
+      const [cardOverlayVersion, setCardOverlayVersion] = React.useState(0)
       const selectionRef = React.useRef([])
       selectionRef.current = selection
 
@@ -1127,6 +1133,42 @@ window.__ModuleLoader__.load({
             view = domain.semantic.selectView(snap.kg, snap.ontology, snap.viewState, { maxNodes: MAX_RENDER_NODES })
           }
         }
+        const kgNodeById = new Map((snap.kg?.nodes ?? []).map((node) => [node.id, node]))
+        setSharedEntities(view.nodes.map((node) => {
+          const kgNode = kgNodeById.get(node.id)
+          return {
+            id: node.id,
+            label: node.label,
+            kind: node.kind === 'class' ? 'class' : 'entity',
+            iri: isExternalIri(node.id) ? node.id : '',
+            props: Array.isArray(kgNode?.props) ? kgNode.props : [],
+          }
+        }))
+        const overlay = cardOverlayRef.current
+        if (overlay.nodes.length > 0) {
+          const nodeIds = new Set(view.nodes.map((node) => node.id))
+          const extraNodes = overlay.nodes.filter((node) => !nodeIds.has(node.id))
+          for (const node of extraNodes) nodeIds.add(node.id)
+          const edgeIds = new Set(view.edges.map((edge) => edge.id))
+          const extraEdges = overlay.edges.filter((edge) => (
+            !edgeIds.has(edge.id) && nodeIds.has(edge.source) && nodeIds.has(edge.target)
+          ))
+          view = {
+            ...view,
+            nodes: [...view.nodes, ...extraNodes],
+            edges: [...view.edges, ...extraEdges],
+            meta: {
+              ...view.meta,
+              counts: {
+                ...view.meta.counts,
+                nodes: view.nodes.length + extraNodes.length,
+                edges: view.edges.length + extraEdges.length,
+                totalNodes: Math.max(view.meta.counts?.totalNodes ?? 0, view.nodes.length + extraNodes.length),
+                totalEdges: Math.max(view.meta.counts?.totalEdges ?? 0, view.edges.length + extraEdges.length),
+              },
+            },
+          }
+        }
         viewRef.current = view
         setViewMeta(view.meta)
         setSelected((current) => (current !== null && view.nodes.some((n) => n.id === current) ? current : null))
@@ -1135,10 +1177,118 @@ window.__ModuleLoader__.load({
         engine.setThumbnails(thumbnailsRef.current)
       }
 
+      const addCardOverlay = (card) => {
+        if (card === null || typeof card !== 'object' || typeof card.id !== 'string') return
+        const nodes = new Map(cardOverlayRef.current.nodes.map((node) => [node.id, node]))
+        const edges = new Map(cardOverlayRef.current.edges.map((edge) => [edge.id, edge]))
+        nodes.set(card.id, {
+          id: card.id,
+          label: card.metadata?.label ?? card.id,
+          kind: 'resource',
+          card,
+          isFocus: true,
+        })
+        for (const relationship of Array.isArray(card.relationships) ? card.relationships : []) {
+          const targetId = relationship?.target?.id
+          if (typeof targetId !== 'string' || targetId === '') continue
+          if (!nodes.has(targetId)) {
+            nodes.set(targetId, {
+              id: targetId,
+              label: relationship.target?.label ?? targetId,
+              kind: 'ghost',
+              ghost: true,
+            })
+          }
+          const edgeId = `card:${card.id}:${relationship.predicate}:${targetId}`
+          if (!edges.has(edgeId)) {
+            edges.set(edgeId, {
+              id: edgeId,
+              source: card.id,
+              target: targetId,
+              kind: 'direct',
+              predicate: relationship.predicate,
+              label: relationship.label ?? relationship.predicate,
+            })
+          }
+        }
+        cardOverlayRef.current = { nodes: [...nodes.values()], edges: [...edges.values()] }
+        setCardOverlayVersion((value) => value + 1)
+        setSelected(card.id)
+        setSelection([card.id])
+      }
+
+      const addEntityOverlay = (result) => {
+        if (result === null || typeof result !== 'object' || typeof result.id !== 'string') return
+        const currentView = viewRef.current
+        if (currentView !== null && currentView.nodes.some((node) => node.id === result.id)) {
+          setSelected(result.id)
+          setSelection([result.id])
+          return
+        }
+        const nodes = new Map(cardOverlayRef.current.nodes.map((node) => [node.id, node]))
+        nodes.set(result.id, {
+          id: result.id,
+          label: typeof result.label === 'string' && result.label !== '' ? result.label : result.id,
+          kind: result.kind === 'class' ? 'class' : 'resource',
+          entity: result.entity ?? null,
+          isFocus: true,
+        })
+        cardOverlayRef.current = {
+          nodes: [...nodes.values()],
+          edges: [...cardOverlayRef.current.edges],
+        }
+        setCardOverlayVersion((value) => value + 1)
+        setSelected(result.id)
+        setSelection([result.id])
+      }
+
       React.useEffect(() => {
         if (!engineReady || !domainReady) return
         void renderRef.current().catch((error) => console.error('dsh-kgv: render failed', error))
       }, [snapshot.kg, snapshot.viewState, snapshot.ontology, engineReady, domainReady])
+
+      React.useEffect(() => {
+        if (!engineReady || !domainReady) return
+        void renderRef.current().catch((error) => console.error('dsh-kgv: overlay render failed', error))
+      }, [cardOverlayVersion, engineReady, domainReady])
+
+      React.useEffect(() => {
+        if (plaza === null || plaza === undefined || typeof plaza.shared?.register !== 'function') return
+        const source = `kgv:${typeof tabId === 'string' && tabId !== '' ? tabId : 'default'}`
+        plaza.shared.register(source, {
+          providerId: 'kgv',
+          tabId: typeof tabId === 'string' ? tabId : null,
+          cards: [],
+          entities: sharedEntities,
+        })
+      }, [plaza, tabId, sharedEntities])
+
+      React.useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onKeyDown = (event) => {
+          if (event.key !== 'Enter' || event.isComposing || event.repeat) return
+          if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+          const target = event.target
+          if (target instanceof Element
+            && target.closest('input, textarea, select, [contenteditable="true"]') !== null) return
+          if (event.defaultPrevented) return
+          if (plaza === null || plaza === undefined || typeof plaza.search?.open !== 'function') return
+          event.preventDefault()
+          event.stopPropagation()
+          plaza.search.open({
+            onSelect: (result) => {
+              if (result === null || result === undefined) return
+              if (result.kind === 'card') {
+                addCardOverlay(result.card)
+                return
+              }
+              addEntityOverlay(result)
+            },
+          })
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [plaza])
 
       // Sync the multi-selection to the engine (highlight + relationship labels).
       React.useEffect(() => {
@@ -1319,6 +1469,20 @@ window.__ModuleLoader__.load({
       const crumbs = meta?.breadcrumb ?? [{ id: null, label: en.overview, level: 'overview' }]
       const selectedNode = selected !== null ? (nodeById.get(selected) ?? null) : null
       const selectedKgNode = selected !== null && kg !== null ? kg.nodes.find((n) => n.id === selected) : null
+      const selectedOverlayNode = selected !== null
+        ? (cardOverlayRef.current.nodes.find((node) => node.id === selected) ?? null)
+        : null
+      const selectedCard = selectedOverlayNode?.card ?? null
+      const selectedSharedEntity = selectedOverlayNode?.entity ?? null
+      const selectedCardMetadata = selectedCard === null
+        ? []
+        : Object.entries(selectedCard.metadata ?? {}).filter(([key, value]) => (
+            key !== 'hash'
+            && key !== 'createdAt'
+            && key !== 'updatedAt'
+            && key !== 'schemaVersion'
+            && key !== 'externalIds'
+            && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')))
       const selectedThumb = selected !== null ? (thumbnails[selected] ?? null) : null
       const relationships = selection.length >= 2 && domainRef.current !== null && kg !== null && ontology !== null
         ? domainRef.current.semantic.relationshipsBetween(kg, ontology, selection)
@@ -1432,6 +1596,35 @@ window.__ModuleLoader__.load({
                               target: '_blank', rel: 'noreferrer', title: target,
                             }, prettifyIri(domain, target)),
                             h('span', { className: 'dsw-kgv-sameas-iri' }, target)))))
+                  : null,
+                selectedCard !== null
+                  ? h('div', { className: 'dsw-kgv-selected-section' },
+                      h('div', { className: 'dsw-kgv-selected-section-title' }, en.cardLabel),
+                      h('div', { className: 'dsw-kgv-prop' },
+                        h('div', { className: 'dsw-kgv-prop-name' }, en.cardIdLabel),
+                        h('div', { className: 'dsw-kgv-prop-value' }, selectedCard.id)),
+                      selectedCardMetadata.map(([key, value]) =>
+                        h('div', { className: 'dsw-kgv-prop', key: `cardmeta:${key}` },
+                          h('div', { className: 'dsw-kgv-prop-name' }, key),
+                          h('div', { className: 'dsw-kgv-prop-value' }, String(value)))),
+                      h('div', { className: 'dsw-kgv-selected-section-title' }, en.relationshipsLabel),
+                      (selectedCard.relationships ?? []).length > 0
+                        ? selectedCard.relationships.map((relationship, i) =>
+                            h('div', { className: 'dsw-kgv-prop', key: `cardrel:${i}` },
+                              h('div', { className: 'dsw-kgv-prop-name' }, relationship.predicate),
+                              h('div', { className: 'dsw-kgv-prop-value' },
+                                `${relationship.target.kind}:${relationship.target.label ?? relationship.target.id}`)))
+                        : h('div', { className: 'dsw-kgv-hint' }, en.cardNoRelationships))
+                  : null,
+                selectedSharedEntity !== null
+                  && Array.isArray(selectedSharedEntity.props)
+                  && selectedSharedEntity.props.length > 0
+                  ? h('div', { className: 'dsw-kgv-selected-section' },
+                      h('div', { className: 'dsw-kgv-selected-section-title' }, en.propsLabel),
+                      selectedSharedEntity.props.slice(0, 8).map((prop, i) =>
+                        h('div', { className: 'dsw-kgv-prop', key: `sharedprop:${i}` },
+                          h('div', { className: 'dsw-kgv-prop-name' }, prop.label),
+                          h('div', { className: 'dsw-kgv-prop-value' }, prop.value))))
                   : null,
                 selectedKgNode !== null && (selectedKgNode.props ?? []).length > 0
                   ? h('div', { className: 'dsw-kgv-selected-section' },

@@ -117,6 +117,16 @@ are also devDependencies so the tests can inject the same modules.
     directory (auto-created, default `~/.dsh/thumbnails`), persists that
     directory into the tab's "Thumbnails directory" field, and renders it.
 12. Leave Plaza and re-enter — the source and summary reload from storage.
+13. With a graph loaded, press **Ctrl+Enter** on the canvas. Plaza's shared
+    palette opens; the current view's entities/classes are searchable, and
+    Cards from a Workbench tab or an Ontology Documents tab appear in the
+    **Cards** filter.
+14. Select a Card result: an overlay node appears in the graph; select it and
+    confirm its details show the Card metadata and relationships. Select an
+    entity/class result and confirm it is selected or overlaid.
+15. Switch to another Plaza tab and close the KGV tab: its registered entities
+    disappear from the other tab's shared search. Switching away without
+    closing keeps them searchable.
 
 ## Adding another graph engine
 
