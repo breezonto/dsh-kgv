@@ -18,6 +18,7 @@
 | 8 | Persist the source and summary across chat sessions via Plaza. | ✅ |
 | 9 | Docs in `docs/` plus this `requirements/` folder. | ✅ |
 | 10 | Register current view entities/classes in Plaza's shared context and open Plaza's shared Card/entity search on Ctrl+Enter. | ✅ (REQ-10) |
+| 11 | Read graph configuration files from the shared Plaza workspace and resolve relative local RDF source URLs against the config file's directory. | ✅ (REQ-11) |
 
 ## Non-functional requirements
 

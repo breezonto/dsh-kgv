@@ -54,8 +54,9 @@ semantic Card view.
 9. **RDF is a multigraph** — the adapter builds a `MultiDirectedGraph`;
    parallel predicates between the same nodes are legal.
 10. **Open uses workspaceFiles; the editor explorer uses the terminal.** Plaza's
-    Open dialog passes the chosen path to the canvas's `registerOpenFile`
-    handler. The manifest must inject `@deepseek-ai/dsh-api-workspace-files`,
+    Open dialog starts in the current Plaza workspace and passes the chosen
+    path to the canvas's `registerOpenFile` handler. The manifest must inject
+    `@deepseek-ai/dsh-api-workspace-files`,
     `@deepseek-ai/dsh-api-remotes`, and `@deepseek-ai/dsh-api-terminal-controller`,
     and the client must inject `remote`, `remote.workspaceFiles`, and
     `remote.terminal`. Configuration JSON is read with
@@ -63,11 +64,17 @@ semantic Card view.
     Open is resolved with `remote.workspaceFiles.stat` and loaded through the
     Host streaming parser. The editor's **RDF data** explorer runs `ls`/`find`
     through `remote.terminal` so it can browse any readable directory, not only
-    the Session workspace; the picked absolute path loads through the Host
+    the Session or Plaza workspace; the picked absolute path loads through the Host
     streaming parser.
+    Graph configuration files live in the Plaza workspace configured in Plaza
+    settings; KGV does not own a workspace path.
 11. **Shared context and Card overlay.** KGV registers the current visible
     entities/classes with `plaza.shared.register('kgv:<tabId>', ...)` and opens
     the Plaza palette with `plaza.search.open({ onSelect })` on Ctrl+Enter.
+12. **Configuration source links.** `parseConfigDocument(document, { baseDir })`
+    resolves a relative local RDF `url` against the configuration file's
+    directory. KGV's `openFile` passes `parentPath(path)` as `baseDir`, so a
+    workspace config can reference `kgs/graph.ttl` with `serverLoad: true`.
     Card results are merged into the rendered graph view as overlay nodes
     (`cardOverlayRef`) with their Card metadata and relationships shown in the
     selected-node details. Entity/class results add/select a node overlay.
@@ -118,7 +125,8 @@ semantic Card view.
   `src/client.semantic.js` `selectView`.
 - **Change the import config shape:** edit `src/client.config.js` and
   `test/config.test.mjs`; the canvas open handler consumes
-  `parseConfigDocument()`'s result.
+  `parseConfigDocument()`'s result and passes `{ baseDir: parentPath(path) }`
+  for relative local source resolution.
 - **After any change:** `plugin_manager` `set_plugin` with
   `target: 'include:kgv'`, `enabled: true` to recompose (toggle `false` then
   `true` to force a client-bundle re-read), then hard-refresh and open
@@ -130,6 +138,9 @@ semantic Card view.
 ```sh
 cd test && npm install && node --test
 ```
+
+The NCIt streaming tests use `PLAZA_WORKSPACE` when set and otherwise the
+shared `assets/plaza-example-workspace` directory.
 
 `test/harness/load-chunk.mjs` materializes a chunk's factory in Node; the pure
 layers are unit-tested without a browser, and `test/integration.test.mjs` runs

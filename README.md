@@ -69,8 +69,9 @@ view.
   supplies graph metadata and the RDF URL (plus optional format / server-load
   settings); the graph loads immediately. A configuration saved by Plaza's
   **Save configuration** can be re-imported too, and **Open** also accepts raw
-  RDF files by extension. The Save configuration path row is hidden for the
-  Knowledge Graph view.
+  RDF files by extension. Plaza's Open dialog starts in the current Plaza
+  workspace, where graph configuration files live. The Save configuration row
+  is hidden for the Knowledge Graph view.
 - An **editor** (Plaza's right sidebar) for the RDF data source and filesystem
   file explorer, format and reload controls, an example ontology, the imported
   metadata, the graph/ontology summary, filters, and LLM-readable corpora
@@ -99,6 +100,18 @@ the Host loader), and `serverLimit` (quad prefix bound). `rdfUrl`, `rdf_url`,
 live inside `metadata`, `source`, `rdf`, or `graph`. A Plaza-saved configuration
 (`{ schemaVersion, data: { url, metadata, ... } }`) is unwrapped and its
 provider record is restored.
+
+Graph configuration files live in the **Plaza workspace** configured in Plaza
+settings; Plaza's Open dialog starts there. For a local RDF source, `url` can be
+an absolute path or a path relative to the configuration file (for example
+`kgs/graph.ttl`), with `serverLoad: true`:
+
+```json
+{
+  "url": "kgs/graph.ttl",
+  "serverLoad": true
+}
+```
 
 Raw RDF files can be loaded either through Plaza's **Open** button (by
 extension: `.ttl`, `.turtle`, `.n3`, `.nt`, `.trig`, `.rdf`, `.rdfxml`,
@@ -174,6 +187,10 @@ Unit + functional tests run in Node (no browser, no DSH):
 ```sh
 cd test && npm install && node --test
 ```
+
+The large-source tests read `kgs/ncit.owl` from the example Plaza workspace
+(`PLAZA_WORKSPACE`, defaulting to
+`/home/breezonto/workspace/dsh-workspace/assets/plaza-example-workspace`).
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the debug loop and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.

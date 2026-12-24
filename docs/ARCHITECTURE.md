@@ -53,8 +53,8 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 
 ### `client.config.js` — imported configuration
 
-- `parseConfigDocument(document)` normalizes a JSON configuration imported
-  through Plaza's top-bar **Open** button. It accepts a direct configuration
+- `parseConfigDocument(document, { baseDir })` normalizes a JSON configuration
+  imported through Plaza's top-bar **Open** button. It accepts a direct configuration
   (`metadata` + RDF URL, with optional format and server-load fields) or a
   Plaza-saved envelope whose `data` object is the provider record.
 - URLs may be `url`, `rdfUrl`, `rdf_url`, `rdf`, `graphUrl`, `sourceUrl`,
@@ -65,6 +65,10 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   remaining top-level fields as metadata. A saved Plaza envelope keeps its
   envelope fields (`schemaVersion`, `tabLabel`, `editor`, …) as metadata when
   the provider record has no explicit `metadata`.
+- A relative local RDF `url` is resolved against `baseDir` (the configuration
+  file's directory) before the local-path/serverLoad validation. Graph
+  configuration files and their raw sources live in the Plaza workspace by
+  default; KGV does not own a workspace path.
 
 ### `client.rdf.js` — RDF data access and processing
 
@@ -190,7 +194,8 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   workspace-scoped `workspaceFiles.list` limit is gone.
 - The canvas registers Plaza's `registerOpenFile` handler. A JSON file is read
   through `remote.workspaceFiles.readBytes`, normalized with
-  `parseConfigDocument`, and its metadata/source settings are persisted before
+  `parseConfigDocument(document, { baseDir: parentPath(path) })`, and its
+  metadata/source settings are persisted before
   loading the RDF URL. A raw RDF file (recognized by extension) is stat-resolved
   and streamed from the Host. The provider is registered with `openable: true`.
 - The canvas registers the current view's entities/classes with

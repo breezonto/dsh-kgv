@@ -98,9 +98,11 @@ are also devDependencies so the tests can inject the same modules.
 7. In the editor's **Node colors / Link colors** palette, change a node or edge
    kind's color (it updates the graph immediately and persists); **Reset**
    restores the defaults.
-8. Import a configuration JSON with Plaza's top-bar **Open** button (metadata +
-   RDF URL); switch **Format** to `N-Triples` and press **Load** to re-load the
-   imported URL with that format. Then test raw RDF: type an `http(s)` URL or
+8. Set **Plaza settings → Workspace** to the example workspace, then import
+   `ncit.json` or `aparcamientos.json` with Plaza's top-bar **Open** button
+   (its dialog starts in the workspace). The config's relative `url` resolves
+   against the config file's directory. Switch **Format** to `N-Triples` and
+   press **Load** to re-load the imported URL with that format. Then test raw RDF: type an `http(s)` URL or
    local path in the editor's **RDF data** field and press **Load** (local paths
    stream on the Host), press **Browse files** and pick an RDF file from the
    filesystem explorer (including outside the workspace), and choose a raw RDF

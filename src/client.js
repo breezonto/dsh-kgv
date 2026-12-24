@@ -969,7 +969,7 @@ window.__ModuleLoader__.load({
           } catch {
             throw new Error(en.configInvalidJson)
           }
-          const config = parseConfigDocument(document)
+          const config = parseConfigDocument(document, { baseDir: parentPath(path) })
           const latest = dataRef.current ?? {}
           const base = config.record !== null ? { ...latest, ...config.record } : { ...latest }
           const source = {

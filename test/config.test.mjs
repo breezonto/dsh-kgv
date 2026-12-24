@@ -105,6 +105,16 @@ test('allows a local path only with server loading enabled', () => {
   )
 })
 
+test('resolves a relative RDF source path against the config directory', () => {
+  const config = parseConfigDocument({
+    metadata: { title: 'Relative source' },
+    url: '../kgs/example.ttl',
+    serverLoad: true,
+  }, { baseDir: '/workspace/configs' })
+  assert.equal(config.url, '/workspace/kgs/example.ttl')
+  assert.equal(config.serverLoad, true)
+})
+
 test('rejects a document without an RDF URL or without object shape', () => {
   assert.throws(() => parseConfigDocument({ metadata: { title: 'No URL' } }), /RDF URL/)
   assert.throws(() => parseConfigDocument([]), /JSON object/)

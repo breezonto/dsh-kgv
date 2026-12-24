@@ -55,6 +55,27 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    function isAbsolutePath(value) {
+      return value.startsWith('/') || value.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(value)
+    }
+
+    function resolvePath(baseDir, relative) {
+      const base = String(baseDir).replace(/\\/g, '/').replace(/\/+$/, '')
+      const rel = String(relative).replace(/\\/g, '/')
+      if (isAbsolutePath(rel)) return rel
+      const parts = (base + '/' + rel).split('/')
+      const out = []
+      for (const part of parts) {
+        if (part === '' || part === '.') continue
+        if (part === '..') {
+          if (out.length > 0) out.pop()
+          continue
+        }
+        out.push(part)
+      }
+      return (base.startsWith('/') ? '/' : '') + out.join('/')
+    }
+
     function metadataExtras(source) {
       if (!isObject(source)) return null
       const out = {}
@@ -68,10 +89,12 @@ window.__ModuleLoader__.load({
     /**
      * Parse one imported configuration document.
      * @param unknown document parsed from JSON.
+     * @param {{ baseDir?: string }} [options] - directory of the config file,
+     *   used to resolve a relative RDF source path.
      * @returns {{ url: string, format: string, serverLoad: boolean, serverLimit: number | null, metadata: object | null, record: object | null }}
      * @throws when the document is not an object or carries no usable RDF URL.
      */
-    function parseConfigDocument(document) {
+    function parseConfigDocument(document, options = {}) {
       if (!isObject(document)) throw new Error('Configuration must be a JSON object.')
 
       const wrapped = isObject(document.data) ? document.data
@@ -95,6 +118,12 @@ window.__ModuleLoader__.load({
         const nested = source[key]
         if (typeof nested === 'string') url = nested.trim() || null
         else if (isObject(nested)) url = pickString(nested, [...URL_KEYS, 'uri', 'href'])
+      }
+      const baseDir = isObject(options) && typeof options.baseDir === 'string' && options.baseDir.trim() !== ''
+        ? options.baseDir.trim()
+        : null
+      if (url !== null && baseDir !== null && !/^https?:\/\//i.test(url) && !isAbsolutePath(url)) {
+        url = resolvePath(baseDir, url)
       }
       if (url === null) throw new Error('Configuration must include an RDF URL.')
 
