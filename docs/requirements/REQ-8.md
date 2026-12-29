@@ -2,13 +2,13 @@
 
 ## Summary
 
-Use Plaza's top-bar **Open** button to import JSON graph configurations or raw
+Use Plaza's header **Open** button to import JSON graph configurations or raw
 RDF files, and keep the editor's **RDF data** field plus filesystem explorer
 for loading raw sources directly.
 
 ## Behaviour
 
-- The Knowledge Graph view registers as openable, enabling Plaza's top-bar
+- The Knowledge Graph view registers as openable, enabling the Plaza header
   **Open** button.
 - A JSON configuration supplies graph metadata and an RDF source (`url`, with
   `rdfUrl`, `rdf_url`, `rdf`, `graphUrl`, `sourceUrl`, `source_url`, nested

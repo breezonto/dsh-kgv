@@ -1,6 +1,8 @@
 # AGENTS.md
 
 > Shared context for AI agents and any base model working on this repository.
+> Use the shared vocabulary in
+> [`../dsh-plaza/docs/TERMINOLOGY.md`](../dsh-plaza/docs/TERMINOLOGY.md).
 
 ## What this is
 
@@ -11,18 +13,20 @@ The browser half is ontology-driven and split into **package-local chunks**
 [sigma.js](https://www.sigmajs.org), and the editor loads RDF (Turtle / N3 /
 N-Triples), shows the ontology + summary, and extracts LLM-readable corpora.
 Its RDF source can be entered in the editor's **RDF data** field (URL or local
-path) with a filesystem-wide file explorer, or imported through Plaza's top-bar
-**Open** button as a JSON configuration carrying metadata and the RDF URL;
+path) with a filesystem-wide file explorer, or imported through the Plaza
+header **Open** button as a JSON configuration carrying metadata and the RDF URL;
 **Open** also accepts raw RDF files by extension.
 KGV participates in Plaza's shared context: the current view's entities/classes
 are registered for other views, and `Ctrl+Enter` opens Plaza's shared
-entity/Card search. A selected Card becomes an overlay node whose details show
+search palette. A selected Card becomes an overlay node whose details show
 its Card metadata and relationships; this is the first step toward the future
 semantic Card view.
 
 ## Critical DSH constraints (do not re-learn these the hard way)
 
-1. **A dependent plugin registers twice.** Host: `inject: ['plaza']` +
+1. **A dependent plugin registers twice.** For KGV the Host declares
+   `inject: ['plaza', 'tools', 'webServer']` (Plaza provider, thumbnail tool,
+   and Host routes) and calls
    `ctx.plaza.registerProvider({ id, label, description, transform })`.
    Client: `inject: ['plazaClient']` +
    `ctx.plazaClient.register({ id, label, canvas, editor, openable, hideConfigSave })`. Both ids are
@@ -102,7 +106,10 @@ semantic Card view.
 | `locale/*.json` | Display metadata (`meta.title` / `meta.description`). |
 | `icon.svg` | Panel icon. |
 | `test/` | Node test harness + unit/functional tests (test-only devDeps). |
+| `docs/WIKI.md` | FAQ, troubleshooting, glossary. |
 | `docs/` | `ARCHITECTURE.md`, `DEVELOPMENT.md`, current requirements (`requirements/REQ-*.md`), and retired entries (`requirements/ARCHIVE.md`). |
+| `../SKILL.md` | Orchestration and installation guide for the Plaza plugin family. |
+| `../dsh-plaza/docs/TERMINOLOGY.md` | Shared Plaza/dependent-plugin vocabulary. |
 
 ## Extension cheatsheet
 
@@ -118,7 +125,9 @@ semantic Card view.
   **RDF data** field, or press **Browse files** to use the filesystem explorer
   (it can type any folder path and browse anywhere the Session terminal can).
   Local paths stream through the Host parser automatically.
-- **Add a graph engine:** implement `render/fit/destroy` in `src/client.engine.js`,
+- **Add a graph engine:** implement the portable `render(view, options)` /
+  `fit()` / `destroy()` seam in `src/client.engine.js` (plus the optional
+  selection, color, thumbnail, capture, and position methods the canvas uses),
   register it in `KG_ENGINE_REGISTRY`, and select it in the canvas.
 - **Add an RDF parser:** implement `parse(text, { format, baseIRI })`, register
   it in `createRdfParsers`, and route the store's `load`.
@@ -130,9 +139,9 @@ semantic Card view.
   for relative local source resolution.
 - **After any change:** `plugin_manager` `set_plugin` with
   `target: 'include:kgv'`, `enabled: true` to recompose (toggle `false` then
-  `true` to force a client-bundle re-read), then hard-refresh and open
-  **Plaza** → **Knowledge Graph**. Watch the browser console for `dsh-kgv:`
-  log/error lines.
+  `true` to force a client-bundle re-read), then hard-refresh, click **Open
+  Plaza**, open **+ → Knowledge Graph**, and watch the browser console for
+  `dsh-kgv:` log/error lines.
 
 ## Testing
 

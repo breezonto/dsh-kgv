@@ -17,7 +17,9 @@ make migration expensive; a small interface makes it a one-file change.
 
 - `KnowledgeGraphCanvas` never references sigma.js; it calls
   `KG_ENGINE_REGISTRY.sigma(...)` and uses the returned engine shape.
-- The engine shape is `{ render(graph), fit(), destroy() }`.
+- The portable engine seam is `{ render(view, options), fit(), destroy() }`;
+  the sigma adapter also implements selection, color overrides, thumbnails,
+  capture, and node-position helpers used by the canvas.
 - `createSigmaEngine` builds a `MultiDirectedGraph`, lays it out, constructs
   `Sigma`, and cleans up with `sigma.kill()`.
 - Hover and click highlight a node's neighborhood via `nodeReducer` /

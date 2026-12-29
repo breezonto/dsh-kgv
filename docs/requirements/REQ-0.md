@@ -10,7 +10,7 @@
 | Area | Current behaviour |
 |---|---|
 | Base integration | Host `plaza.registerProvider` and Client `plazaClient.register` with id `kgv`; `kgvTransform` implements the Plaza `transform(data) -> corpora` contract. Source, metadata, and summary persist through Plaza records. |
-| Knowledge Graph view | Adds a **Knowledge Graph** data view to Plaza's tab strip with a graph canvas and a right-side editor. |
+| Knowledge Graph view | Adds a **Knowledge Graph** data view to Plaza's **+** menu, with a graph canvas and a right-side editor panel. |
 | Engine seam | sigma.js renders through the portable `KnowledgeGraphEngine` interface (`render`/`fit`/`destroy`), using graphology with circular-seed/forceatlas2 layout and concrete theme-token colors. |
 | RDF loading | Parses Turtle, N3, N-Triples, and RDF/XML; loads `http(s)` URLs and local paths, with a Host streaming loader (quad-prefix limit and disk index cache) and a browser parser/CDN path for smaller sources. The default demo source is Tim Berners-Lee's FOAF card; **Load example ontology** provides an in-memory example. |
 | Ontology and LOD | Extracts classes, hierarchy, and properties; renders overview, class, and entity levels with focus + context, breadcrumbs, class/relation/label filters, and a coordinated entity inspector. |

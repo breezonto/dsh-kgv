@@ -54,7 +54,7 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
 ### `client.config.js` — imported configuration
 
 - `parseConfigDocument(document, { baseDir })` normalizes a JSON configuration
-  imported through Plaza's top-bar **Open** button. It accepts a direct configuration
+  imported through the Plaza header **Open** button. It accepts a direct configuration
   (`metadata` + RDF URL, with optional format and server-load fields) or a
   Plaza-saved envelope whose `data` object is the provider record.
 - URLs may be `url`, `rdfUrl`, `rdf_url`, `rdf`, `graphUrl`, `sourceUrl`,
@@ -198,7 +198,7 @@ Aggregated nodes (classes) and edges (class↔class) are **visual abstractions**
   `parseConfigDocument(document, { baseDir: parentPath(path) })`, and its
   metadata/source settings are persisted before
   loading the RDF URL. A raw RDF file (recognized by extension) is stat-resolved
-  and streamed from the Host. The provider is registered with `openable: true`.
+  and streamed from the Host. The data view is registered with `openable: true`.
 - The canvas registers the current view's entities/classes with
   `plaza.shared.register('kgv:<tabId>', ...)` and opens Plaza's shared search
   via `plaza.search.open` on **Ctrl+Enter**. Selected Cards are merged into the
@@ -241,9 +241,11 @@ editor RDF data field / filesystem explorer
 
 ## Extension points
 
-- **New graph engine:** implement `render/fit/destroy` in `client.engine.js`
-  (or a new chunk), register it in `KG_ENGINE_REGISTRY`, and select it in the
-  canvas's `loadEngineApi` call.
+- **New graph engine:** implement the portable `render(view, options)` /
+  `fit()` / `destroy()` seam in `client.engine.js` (or a new chunk), including
+  the optional selection/color/thumbnail/capture/position methods the canvas
+  uses, register it in `KG_ENGINE_REGISTRY`, and select it in the canvas's
+  `loadEngineApi` call.
 - **New RDF parser:** implement `parse(text, {format, baseIRI})`, register it in
   `createRdfParsers`, and route the store's `load`.
 - **New LOD / view:** add a `state.level` branch in `selectView`.

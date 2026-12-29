@@ -2,7 +2,8 @@
 
 ## Summary
 
-Participate in Plaza's shared entity/Card context and shared search palette.
+Participate in Plaza's shared context (Cards and entities) and shared search
+palette.
 
 ## Behaviour
 

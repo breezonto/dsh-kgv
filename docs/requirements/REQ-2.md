@@ -30,8 +30,9 @@ user navigate from an overview down to specific entities.
 - **Focus + context.** The class/entity levels show a focused neighbourhood
   with ghost neighbours that expand progressively. ✅
 - **Semantic filtering.** Class, relation, and label filters narrow the view. ✅
-- **Coordinated views.** Canvas + class-hierarchy tree + entity inspector share
-  one per-tab store. ✅
+- **Coordinated views.** Canvas + entity inspector share one per-tab store. ✅
+  (The earlier class-hierarchy tree and node list were later removed from the
+  editor panel.)
 - **Performance-aware rendering.** Lazy chunk loading, a parse/ontology cache,
   and a degree-ranked render cap. ✅
 - **Preservation.** Aggregated nodes/edges are visual abstractions; the source

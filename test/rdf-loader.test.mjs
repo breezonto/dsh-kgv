@@ -8,7 +8,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -19,8 +20,9 @@ import { universityQuads } from './fixtures.mjs'
 const n3 = await import('n3')
 const rdfxml = await import('rdfxml-streaming-parser')
 const loaders = { loadN3: () => Promise.resolve(n3), loadRdfXml: () => Promise.resolve(rdfxml) }
+const testDir = dirname(fileURLToPath(import.meta.url))
 const exampleWorkspace = process.env.PLAZA_WORKSPACE
-  ?? '/home/breezonto/workspace/dsh-workspace/assets/plaza-example-workspace'
+  ?? join(testDir, '..', '..', '..', '..', 'assets', 'plaza-example-workspace')
 const rawAssets = process.env.PLAZA_ASSETS ?? join(exampleWorkspace, '..')
 
 test('buildKnowledgeGraph mirrors the client model (university fixture)', () => {

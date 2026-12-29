@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- DeepSeek Harness `^0.2.3-alpha.2`.
+- DeepSeek Harness `^0.3.0-rc.1`.
 - The `dsh-plaza` plugin installed and enabled.
 - A running DSH profile with the Web GUI.
 - Browser internet access (sigma.js, graphology, forceatlas2, N3.js, and the
@@ -77,7 +77,8 @@ are also devDependencies so the tests can inject the same modules.
 
 ## Manual test checklist
 
-1. Open **Plaza** → the **Knowledge Graph** tab appears.
+1. From the chat browser tab, click **Open Plaza**, then click **+** in the
+   Plaza header and choose **Knowledge Graph**.
 2. First open auto-loads the FOAF card and shows an **overview** of classes
    (green) with hierarchy + aggregated edges, a breadcrumb, badge, and legend.
    The Tim Berners-Lee demo thumbnail is seeded once: it is downloaded, cached
@@ -99,7 +100,7 @@ are also devDependencies so the tests can inject the same modules.
    kind's color (it updates the graph immediately and persists); **Reset**
    restores the defaults.
 8. Set **Plaza settings → Workspace** to the example workspace, then import
-   `ncit.json` or `aparcamientos.json` with Plaza's top-bar **Open** button
+   `ncit.json` or `aparcamientos.json` with Plaza's header **Open** button
    (its dialog starts in the workspace). The config's relative `url` resolves
    against the config file's directory. Switch **Format** to `N-Triples` and
    press **Load** to re-load the imported URL with that format. Then test raw RDF: type an `http(s)` URL or
@@ -132,8 +133,10 @@ are also devDependencies so the tests can inject the same modules.
 
 ## Adding another graph engine
 
-1. In `src/client.engine.js` (or a new `client.<name>.js` chunk), implement
-   `render(view)` / `fit()` / `destroy()`.
+1. In `src/client.engine.js` (or a new `client.<name>.js` chunk), implement the
+   portable `render(view, options)` / `fit()` / `destroy()` seam; add the
+   optional selection, color, thumbnail, capture, and position methods when
+   the canvas needs them.
 2. Register it in `KG_ENGINE_REGISTRY`.
 3. Point the canvas's `loadEngineApi` at the new adapter. No other component
    changes.

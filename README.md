@@ -5,7 +5,7 @@
 Ontology-driven knowledge-graph visualization and management for
 [dsh-plaza](../dsh-plaza/README.md).
 
-Adds a **Knowledge Graph** tab to the Plaza view. It loads RDF (Turtle, N3, or
+Adds a **Knowledge Graph** data view to Plaza. It loads RDF (Turtle, N3, or
 N-Triples, plus RDF/XML for `.owl`/`.rdf`), extracts an ontology (classes,
 hierarchy, properties), and renders the graph at three **semantic levels of
 detail** with [sigma.js](https://www.sigmajs.org). For large datasets it adds a
@@ -16,14 +16,24 @@ slicing, and rendering sit behind small portable seams, so the RDF parser, a
 slice strategy, or the graph library can be swapped without touching the React
 view.
 
+## Documentation
+
+- [`AGENTS.md`](AGENTS.md) — shared context and hard-won DSH constraints.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, seams, and data flow.
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — debug loop, tests, manual checklist.
+- [`docs/WIKI.md`](docs/WIKI.md) — FAQ, troubleshooting, glossary.
+- [`docs/requirements/REQ-0.md`](docs/requirements/REQ-0.md) — current requirements; feature records are `REQ-N.md`, retired entries are in [`ARCHIVE.md`](docs/requirements/ARCHIVE.md).
+- [Plaza terminology](../dsh-plaza/docs/TERMINOLOGY.md) — shared vocabulary for Plaza and its dependent plugins.
+- [`../SKILL.md`](../SKILL.md) — orchestration and installation guide for the Plaza plugin family.
+
 ## What it adds
 
-- A **Knowledge Graph** data view in Plaza's tab bar.
+- A **Knowledge Graph** data view, opened from **+** in the Plaza header.
 - **Shared context** — the current view's entities/classes are registered with
   `plaza.shared`, so they are searchable from other Plaza views (for example
   the Ontology Documents search).
-- **Shared Card search** — **Ctrl+Enter** opens Plaza's shared entity/Card
-  palette. Selecting a Card adds an overlay node whose details show the Card
+- **Shared search** — **Ctrl+Enter** opens Plaza's shared search palette.
+  Selecting a Card adds an overlay node whose details show the Card
   metadata and relationships; entity/class results select or overlay a node.
 - **Ontology extraction** — detects classes (`rdf:type`, `rdfs:Class`,
   `owl:Class`, `rdfs:subClassOf`, `rdfs:domain`/`range`), the class hierarchy,
@@ -72,15 +82,14 @@ view.
   RDF files by extension. Plaza's Open dialog starts in the current Plaza
   workspace, where graph configuration files live. The Save configuration row
   is hidden for the Knowledge Graph view.
-- An **editor** (Plaza's right sidebar) for the RDF data source and filesystem
-  file explorer, format and reload controls, an example ontology, the imported
-  metadata, the graph/ontology summary, filters, and LLM-readable corpora
-  extraction.
-- Persistence of the source and summary across chat sessions via Plaza.
+- An **editor panel** for the RDF data source and filesystem file explorer,
+  format and reload controls, an example ontology, the imported metadata, the
+  graph/ontology summary, filters, and LLM-readable corpora extraction.
+- Persistence of the source and summary across sessions via Plaza.
 
 ## Configuration JSON
 
-Open a JSON configuration through Plaza's top-bar **Open** button. A minimal
+Open a JSON configuration through Plaza's header **Open** button. A minimal
 configuration is:
 
 ```json
@@ -137,9 +146,12 @@ The browser half is split into package-local chunks (loaded on demand through
 
 The two seams from v1 are preserved:
 
-- **`KnowledgeGraphEngine`** — `render(view)` / `fit()` / `destroy()`. Only
-  `createSigmaEngine` exists today, registered in `KG_ENGINE_REGISTRY`; another
-  engine implements the same shape and registers beside it.
+- **`KnowledgeGraphEngine`** — the portable rendering seam. Its required shape
+  is `render(view, options)` / `fit()` / `destroy()`; the current sigma engine
+  also provides `setSelection`, color overrides, thumbnails, `capture`, and
+  `getNodePositions` for the canvas features. Only `createSigmaEngine` exists
+  today, registered in `KG_ENGINE_REGISTRY`; another engine implements the
+  same shape and registers beside it.
 - **`RdfParser`** — `parse(text, { format, baseIRI }) → KnowledgeGraph`. Only
   `createN3RdfParser` (N3.js) exists today; the N3 module loader is injected so
   a JSON-LD / RDF/XML / server-side parser can replace it.
@@ -167,7 +179,7 @@ external reconciliation is deliberately not implemented yet.
 
 ## Requirements
 
-- DeepSeek Harness `^0.2.3-alpha.2`.
+- DeepSeek Harness `^0.3.0-rc.1`.
 - The `dsh-plaza` plugin installed and enabled.
 - A running DSH profile with the Web GUI.
 - Browser internet access (sigma.js, graphology, forceatlas2, N3.js, and the
@@ -189,10 +201,6 @@ Unit + functional tests run in Node (no browser, no DSH):
 cd test && npm install && node --test
 ```
 
-The large-source tests read the raw `kgs/ncit.owl` beside the example Plaza
-workspace (`PLAZA_WORKSPACE`, defaulting to
-`/home/breezonto/workspace/dsh-workspace/assets/plaza-example-workspace`, and
+The large-source tests read the raw `kgs/ncit.owl` beside the shared example
+Plaza workspace (`PLAZA_WORKSPACE`, defaulting to the example workspace, and
 `PLAZA_ASSETS` defaulting to its parent directory).
-
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the debug loop and
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.

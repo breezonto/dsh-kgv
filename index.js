@@ -101,7 +101,7 @@ export function apply(ctx) {
   const providerDispose = ctx.plaza.registerProvider({
     id: 'kgv',
     label: 'Knowledge Graph',
-    description: 'Load and explore RDF knowledge graphs (Turtle, N3, N-Triples) with ontology-driven summarization, semantic levels of detail, node thumbnails, and a swappable graph engine.',
+    description: 'Load and explore RDF knowledge graphs (Turtle, N3, N-Triples, RDF/XML) with ontology-driven summarization, semantic levels of detail, node thumbnails, and a swappable graph engine.',
     transform: kgvTransform,
   })
   ctx.effect(() => providerDispose, 'kgv: plaza provider')
