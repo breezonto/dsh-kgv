@@ -28,7 +28,7 @@ through **Open**.
 The Host streaming loader bounds ingestion with a quad limit. The limit is a
 prefix bound: it reads from the top of the file and stops after the configured
 number of triples. Offset paging and a full disk-backed index are future work
-(see [`requirements/REQ-7.md`](requirements/REQ-7.md)).
+(see [`requirements/REQ-0.md`](requirements/REQ-0.md)).
 
 **What are the semantic levels of detail?**
 **Overview** summarizes classes and class-to-class relationships. **Class**

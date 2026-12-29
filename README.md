@@ -22,7 +22,7 @@ view.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, seams, and data flow.
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — debug loop, tests, manual checklist.
 - [`docs/WIKI.md`](docs/WIKI.md) — FAQ, troubleshooting, glossary.
-- [`docs/requirements/REQ-0.md`](docs/requirements/REQ-0.md) — current requirements; feature records are `REQ-N.md`, retired entries are in [`ARCHIVE.md`](docs/requirements/ARCHIVE.md).
+- [`docs/requirements/REQ-0.md`](docs/requirements/REQ-0.md) — the current requirements, constraints, and roadmap.
 - [Plaza terminology](../dsh-plaza/docs/TERMINOLOGY.md) — shared vocabulary for Plaza and its dependent plugins.
 - [`../SKILL.md`](../SKILL.md) — orchestration and installation guide for the Plaza plugin family.
 
@@ -67,7 +67,7 @@ view.
   partially and instantly on repeat. The quad limit is a *prefix* bound: it loads
   the first `N` triples in file order; offset-paging and a full disk-backed index
   are documented as future work in
-  [`docs/requirements/REQ-7.md`](docs/requirements/REQ-7.md).
+  [`docs/requirements/REQ-0.md`](docs/requirements/REQ-0.md).
 - **RDF data field + filesystem file explorer** — the editor accepts an
   `http(s)` URL or local filesystem path in its **RDF data** field and offers
   **Browse files**, a modal explorer of the Host filesystem with an editable

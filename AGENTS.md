@@ -107,7 +107,7 @@ semantic Card view.
 | `icon.svg` | Panel icon. |
 | `test/` | Node test harness + unit/functional tests (test-only devDeps). |
 | `docs/WIKI.md` | FAQ, troubleshooting, glossary. |
-| `docs/` | `ARCHITECTURE.md`, `DEVELOPMENT.md`, current requirements (`requirements/REQ-*.md`), and retired entries (`requirements/ARCHIVE.md`). |
+| `docs/` | `ARCHITECTURE.md`, `DEVELOPMENT.md`, and the sole requirements record (`requirements/REQ-0.md`). |
 | `../SKILL.md` | Orchestration and installation guide for the Plaza plugin family. |
 | `../dsh-plaza/docs/TERMINOLOGY.md` | Shared Plaza/dependent-plugin vocabulary. |
 
