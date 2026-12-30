@@ -144,7 +144,7 @@ window.__ModuleLoader__.load({
         throw new Error('Workspace file access is unavailable.')
       }
       const controller = new AbortController()
-      const result = await remote.workspaceFiles.readBytes(sessionId, path, {}, controller.signal)
+      const result = await remote.workspaceFiles.readBytes(sessionId, { path }, {}, controller.signal)
       if (!result.ok) throw new Error((result.error && result.error.message) || 'Could not read the configuration file.')
       return new TextDecoder('utf-8', { fatal: false }).decode(result.value.data)
     }
@@ -929,7 +929,7 @@ window.__ModuleLoader__.load({
               throw new Error(en.explorerUnavailable)
             }
             const controller = new AbortController()
-            const stat = await remote.workspaceFiles.stat(sessionId, path, controller.signal)
+            const stat = await remote.workspaceFiles.stat(sessionId, { path }, controller.signal)
             if (!stat.ok) throw new Error((stat.error && stat.error.message) || en.explorerError)
             const absolutePath = stat.value.absolutePath
             const latest = dataRef.current ?? {}
@@ -2701,7 +2701,7 @@ window.__ModuleLoader__.load({
     // Registration
     // ---------------------------------------------------------------------
     return {
-      inject: ['plazaClient', 'remote', 'remote.workspaceFiles', 'remote.terminal'],
+      inject: ['plazaClient', 'remote', 'remote:workspaceFiles', 'remote:terminal'],
       apply(ctx) {
         remote = ctx.remote
         const plaza = ctx.plazaClient

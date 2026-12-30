@@ -38,7 +38,7 @@ test('entry materializes and registers the kgv data view', () => {
   require.asset = (reference) => reference
 
   const exports = registration.factory(require)
-  assert.deepEqual(exports.inject, ['plazaClient', 'remote', 'remote.workspaceFiles', 'remote.terminal'])
+  assert.deepEqual(exports.inject, ['plazaClient', 'remote', 'remote:workspaceFiles', 'remote:terminal'])
   assert.equal(typeof exports.apply, 'function')
 
   let registered = null

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-kgv",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "type": "module",
   "description": "Ontology-driven knowledge-graph visualization, management, and large-scale multi-resolution slicing for dsh-plaza. Loads RDF (Turtle, N3, N-Triples, RDF/XML) from the web, local files, or in-memory, extracts an ontology, renders semantic levels of detail with sigma.js, and slices the graph by semantics, structure, signatures, SPARQL, SHACL, and OWL axioms behind composable pure strategy modules.",
@@ -28,14 +28,14 @@
     "docs"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": "^0.4.1-alpha.1"
   },
   "dependencies": {
     "n3": "2.13.12",
     "rdfxml-streaming-parser": "2.4.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1"
+    "@deepseek-ai/dsh-tools": "^0.4.1-alpha.1"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

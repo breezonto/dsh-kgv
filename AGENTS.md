@@ -62,10 +62,11 @@ semantic Card view.
     path to the canvas's `registerOpenFile` handler. The manifest must inject
     `@deepseek-ai/dsh-api-workspace-files`,
     `@deepseek-ai/dsh-api-remotes`, and `@deepseek-ai/dsh-api-terminal-controller`,
-    and the client must inject `remote`, `remote.workspaceFiles`, and
-    `remote.terminal`. Configuration JSON is read with
-    `remote.workspaceFiles.readBytes(sessionId, path, {}, signal)`; raw RDF from
-    Open is resolved with `remote.workspaceFiles.stat` and loaded through the
+    and the client must inject `remote`, `remote:workspaceFiles`, and
+    `remote:terminal`. Configuration JSON is read with
+    `remote.workspaceFiles.readBytes(sessionId, { path }, {}, signal)`; raw RDF
+    from Open is resolved with
+    `remote.workspaceFiles.stat(sessionId, { path }, signal)` and loaded through the
     Host streaming parser. The editor's **RDF data** explorer runs `ls`/`find`
     through `remote.terminal` so it can browse any readable directory, not only
     the Session or Plaza workspace; the picked absolute path loads through the Host

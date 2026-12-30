@@ -179,7 +179,7 @@ external reconciliation is deliberately not implemented yet.
 
 ## Requirements
 
-- DeepSeek Harness `^0.3.0-rc.1`.
+- DeepSeek Harness `^0.4.1-alpha.1`.
 - The `dsh-plaza` plugin installed and enabled.
 - A running DSH profile with the Web GUI.
 - Browser internet access (sigma.js, graphology, forceatlas2, N3.js, and the
